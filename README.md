@@ -10,11 +10,15 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then crea
 environment uses the Newton backend and does not install Isaac Sim:
 
 ```bash
-uv sync
+./z_parkour.sh -i        # Git LFS 初始化 + 拉取资产 + 创建 .venv + 按 uv.lock 安装 + 环境校验
+./z_parkour.sh -l        # 列出已注册任务
 ```
 
-This project's `pyproject.toml` uses editable relative paths to an Isaac Lab source checkout. Update
-`[tool.uv.sources]` if either directory moves.
+The script installs uv when it is missing, pulls the Git LFS assets, creates `.venv`, and runs
+`uv sync --locked`. Pass extra Isaac Lab extras through to `uv sync`, for example
+`./z_parkour.sh -i --extra isaacsim`.
+
+This project depends on the published Isaac Lab 3.0.0 wheel; no local Isaac Lab checkout is required.
 
 The project forwards every optional extra declared by the Isaac Lab package used to create it, including physics,
 rendering, visualizer, RL, teleoperation, and development features. Inspect `pyproject.toml` for the complete list and
