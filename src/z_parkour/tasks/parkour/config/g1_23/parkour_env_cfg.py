@@ -1,8 +1,9 @@
-"""Bind the G1 23-DOF asset, state order, expert motions, and reward weights."""
+"""Bind the G1 23-DOF asset, depth camera, state order, expert motions, and reward weights."""
 
+import math
 from pathlib import Path
 
-from isaaclab.sensors import MultiMeshRayCasterCameraCfg
+from isaaclab.sensors import MultiMeshRayCasterCameraCfg, patterns
 from isaaclab.utils import configclass
 
 from z_parkour.assets.robots.g1_23 import (
@@ -11,13 +12,9 @@ from z_parkour.assets.robots.g1_23 import (
     G1_23DOF_ANCHOR_LINK_NAME,
     G1_23DOF_CFG,
     G1_23DOF_DOF_ORDER,
-    G1_23DOF_FULL_STATE_LINK_NAMES,
     G1_23DOF_ROOT_LINK_NAME,
 )
-from z_parkour.tasks.parkour.parkour_env_cfg import (
-    ObservationsCfg,
-    ParkourEnvCfg,
-)
+from z_parkour.tasks.parkour.parkour_env_cfg import ParkourEnvCfg
 
 MOTION_DIR = Path(__file__).resolve().parent / "motions"
 
@@ -28,10 +25,9 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
 
     joint_names = G1_23DOF_DOF_ORDER
     amp_body_names = G1_23DOF_AMP_LINK_NAMES
-    full_state_body_names = G1_23DOF_FULL_STATE_LINK_NAMES
     anchor_link_name = G1_23DOF_ANCHOR_LINK_NAME
     root_link_name = G1_23DOF_ROOT_LINK_NAME
-    foot_links = ["left_ankle_roll_link", "right_ankle_roll_link"]
+    foot_links: list[str] = ["left_ankle_roll_link", "right_ankle_roll_link"]
     action_scale = G1_23DOF_ACTION_SCALE
 
     def __post_init__(self) -> None:
@@ -40,26 +36,39 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         # ------------------------------scene------------------------------
         self.scene.robot = G1_23DOF_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
-        # Camera on the torso; the head shell shares the torso rigid body.
-        self.scene.depth_camera.prim_path = "{ENV_REGEX_NS}/Robot/torso_link"
-        self.scene.depth_camera.mesh_prim_paths = [
-            "/World/ground",
-            MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-                prim_expr="{ENV_REGEX_NS}/Robot/(?!torso_link/)[^/]+/visuals", track_mesh_transforms=True
+        self.scene.depth_camera = MultiMeshRayCasterCameraCfg(
+            prim_path="{ENV_REGEX_NS}/Robot/torso_link",
+            # The head shell shares the torso rigid body.
+            mesh_prim_paths=[
+                self.scene.terrain.prim_path,
+                MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
+                    prim_expr="{ENV_REGEX_NS}/Robot/(?!torso_link/)[^/]+/visuals", track_mesh_transforms=True
+                ),
+                MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
+                    prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/torso_link_23dof_rev_1_0",
+                    track_mesh_transforms=True,
+                ),
+                MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
+                    prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/logo_link", track_mesh_transforms=True
+                ),
+            ],
+            # D435 housing relative to torso_link, with +X forward and +Z up.
+            offset=MultiMeshRayCasterCameraCfg.OffsetCfg(
+                pos=(0.0576235, 0.01753, 0.42987),
+                rot=(0.0, 0.40354529635, 0.0, 0.91495966785),
+                convention="world",
             ),
-            MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-                prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/torso_link_23dof_rev_1_0",
-                track_mesh_transforms=True,
+            pattern_cfg=patterns.PinholeCameraPatternCfg(
+                width=64,
+                height=36,
+                focal_length=1.0,
+                horizontal_aperture=2 * math.tan(math.radians(87.0) / 2),
+                vertical_aperture=2 * math.tan(math.radians(58.0) / 2),
             ),
-            MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-                prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/logo_link", track_mesh_transforms=True
-            ),
-        ]
-        # D435 housing relative to torso_link, with +X forward and +Z up.
-        self.scene.depth_camera.offset = MultiMeshRayCasterCameraCfg.OffsetCfg(
-            pos=(0.0576235, 0.01753, 0.42987),
-            rot=(0.0, 0.40354529635, 0.0, 0.91495966785),
-            convention="world",
+            update_period=1.0 / 50.0,
+            data_types=["distance_to_image_plane"],
+            max_distance=3.0,
+            depth_clipping_behavior="max",
         )
 
         # ------------------------------actions------------------------------
@@ -70,11 +79,7 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.observations.actor.joint_pos.params["asset_cfg"].joint_names = self.joint_names
         self.observations.actor.joint_vel.params["asset_cfg"].joint_names = self.joint_names
 
-        state_asset = self.observations.full_state.state.params["asset_cfg"]
-        if isinstance(self.observations.full_state, ObservationsCfg.MaxCoordStateCfg):
-            state_asset.body_names = self.full_state_body_names
-        else:
-            state_asset.joint_names = self.joint_names
+        self.observations.full_state.state.params["asset_cfg"].joint_names = self.joint_names
 
         # ------------------------------rewards------------------------------
         self.rewards.foothold.weight = -3.0
@@ -110,10 +115,3 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.events.reset_from_expert.params["root_name"] = self.root_link_name
         self.events.foot_friction.params["asset_cfg"].body_names = self.foot_links
         self.events.base_com.params["asset_cfg"].body_names = [self.anchor_link_name]
-
-
-@configclass
-class G1_23DOFParkourMaxCoordEnvCfg(G1_23DOFParkourEnvCfg):
-    """G1 23-DOF Parkour locomotion with maximal-coordinate observations."""
-
-    observations: ObservationsCfg = ObservationsCfg(full_state=ObservationsCfg.MaxCoordStateCfg())

@@ -171,14 +171,14 @@ src/z_parkour/
     ├── envs/  learners/  models/  runners/  storage/  kinematics/  utils/
 ```
 
-**任务 ID**：`ZParkour-Parkour-GenCoord-G1-23DOF`、`ZParkour-Parkour-MaxCoord-G1-23DOF`（`entry_point=isaaclab.envs:ManagerBasedRLEnv`，带 `env_cfg_entry_point` 与 `rsl_rl_cfg_entry_point`）。
+**任务 ID**：`ZParkour-Parkour-GenCoord-G1-23DOF`（`entry_point=isaaclab.envs:ManagerBasedRLEnv`，带 `env_cfg_entry_point` 与 `rsl_rl_cfg_entry_point`）。
 
 **Isaac Lab 输出契约**（已在冒烟测试中验证）：
 
 | 组 | 形状 | 说明 |
 | --- | --- | --- |
 | `actor` | `(75,)` | 投影重力 3 + 根部角速度 3 + biased 关节位置 23 + 关节速度 23 + 上一步动作 23 |
-| `full_state` | `(59,)` GenCoord / `(182,)` MaxCoord | `13 + 2J`；MaxCoord 为 `13 × 14` 连杆 |
+| `full_state` | `(59,)` GenCoord | `13 + 2J` |
 | `goal` | `(3,)` | `[vx, vy, ωz]` |
 | `waypoint` | `(4,)` | 目标 xy（环境局部）+ 前向速度上限 + 偏航上限 |
 | `vision.depth` | `(N, 1, 18, 36)` | 干净深度，裁剪 `(9,9,14,14)`、量程 `(0.3, 2.0)`、归一化到 [0,1] |
@@ -205,7 +205,7 @@ uv run python scripts/motion/csv_to_npz.py \
 ## 4. 关键契约（移植时必须保持一致）
 
 - **控制频率**：`sim.dt=0.005`、`decimation=4` → 50 Hz；专家 NPZ 的 `fps` 必须与 `1/step_dt` 一致（`ResetFromExpertMotion` 会校验）。
-- **关节顺序**：动作项 `joint_pos` 使用 `G1_23DOF_DOF_ORDER`，actor 观测 `joint_pos/joint_vel` 必须同序（`preserve_order=True`）；`full_state` 的 GenCoord 关节顺序也必须与动作一致，MaxCoord 连杆顺序由 `full_state_body_names` 固定。
+- **关节顺序**：动作项 `joint_pos` 使用 `G1_23DOF_DOF_ORDER`，actor 观测 `joint_pos/joint_vel` 必须同序（`preserve_order=True`）；`full_state` 的 GenCoord 关节顺序也必须与动作一致。
 - **AMP 特征布局**：`amp_body_names`（13 连杆）+ `anchor_link_name`，专家与策略样本必须使用相同顺序、四元数约定与 50 Hz 间隔。
 - **深度观测**：原始 64×36 单通道 `distance_to_image_plane`，裁剪 `(9,9,14,14)` → 18×36，量程 `(0.3, 2.0)` 归一化到 `[0,1]`；干净帧与 HIW 噪声帧成对采集；replay 存 uint8（`×255`）。
 - **想象接口**：起点来自回放（`state`、`prev_action`、`sim_ctx`、waypoint 窗口），每步 actor 输出动作、世界模型推进物理与 latent；速度目标在想象中由固定世界系 waypoint 与预测位姿重算，而非冻结。

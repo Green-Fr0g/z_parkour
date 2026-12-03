@@ -31,7 +31,6 @@ from .observations import (
     NysDepthImage,
     biased_joint_pos_rel,
     gencoord_state,
-    maxcoord_state,
     parkour_waypoint,
     timed_goal,
 )

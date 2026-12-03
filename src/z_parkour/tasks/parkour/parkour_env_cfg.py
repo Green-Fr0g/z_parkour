@@ -1,7 +1,7 @@
 """Shared manager-based Parkour environment (robot-agnostic).
 
 The robot-specific subclasses in ``config/<robot>/`` bind the asset, the ordered
-joints/links, the camera mount, the expert motion directory, and the reward weights.
+joints/links, the depth camera, the expert motion directory, and the reward weights.
 """
 
 import math
@@ -18,7 +18,7 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import ContactSensorCfg, MultiMeshRayCasterCameraCfg, patterns
+from isaaclab.sensors import ContactSensorCfg, MultiMeshRayCasterCameraCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
@@ -30,7 +30,7 @@ from .terrains.terrain_cfg import PARKOUR_TILE_TERRAINS_CFG
 
 @configclass
 class SceneCfg(InteractiveSceneCfg):
-    """Parkour tile terrain with a torso-mounted depth camera."""
+    """Parkour tile terrain with a robot-specific depth camera."""
 
     terrain = TerrainImporterCfg(
         class_type=ParkourTerrainImporter,
@@ -49,26 +49,7 @@ class SceneCfg(InteractiveSceneCfg):
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.35, 0.38, 0.4)),
     )
     robot: ArticulationCfg = MISSING
-    depth_camera = MultiMeshRayCasterCameraCfg(
-        prim_path=MISSING,
-        mesh_prim_paths=[
-            "/World/ground",
-            MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-                prim_expr="{ENV_REGEX_NS}/Robot/.*/visuals", track_mesh_transforms=True
-            ),
-        ],
-        pattern_cfg=patterns.PinholeCameraPatternCfg(
-            width=64,
-            height=36,
-            focal_length=1.0,
-            horizontal_aperture=2 * math.tan(math.radians(87.0) / 2),
-            vertical_aperture=2 * math.tan(math.radians(58.0) / 2),
-        ),
-        update_period=1.0 / 50.0,
-        data_types=["distance_to_image_plane"],
-        max_distance=3.0,
-        depth_clipping_behavior="max",
-    )
+    depth_camera: MultiMeshRayCasterCameraCfg = MISSING
     contact_forces = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/.*", history_length=4)
     sky_light = AssetBaseCfg(
         prim_path="/World/skyLight",
@@ -220,19 +201,6 @@ class ObservationsCfg:
             self.concatenate_terms = True
 
     @configclass
-    class MaxCoordStateCfg(ObsGroup):
-        """Tracked link poses and velocities in the robot-specific link order."""
-
-        state = ObsTerm(
-            func=mdp.maxcoord_state,
-            params={"asset_cfg": SceneEntityCfg("robot", body_names=[".*"], preserve_order=True)},
-        )
-
-        def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = True
-
-    @configclass
     class VisionCfg(ObsGroup):
         """Cropped single-channel depth normalized to [0, 1]."""
 
@@ -259,7 +227,7 @@ class ObservationsCfg:
             self.concatenate_terms = False
 
     actor: ActorCfg = ActorCfg()
-    full_state: GenCoordStateCfg | MaxCoordStateCfg = GenCoordStateCfg()
+    full_state: GenCoordStateCfg = GenCoordStateCfg()
     goal: GoalCfg = GoalCfg()
     vision: VisionCfg = VisionCfg()
 
@@ -338,6 +306,7 @@ class CurriculumCfg:
 class ParkourEnvCfg(ManagerBasedRLEnvCfg):
     """Parkour depth-visual locomotion with a generalized-coordinate world-model state."""
 
+    foot_links: list[str] = MISSING
     scene: SceneCfg = SceneCfg(num_envs=4096, env_spacing=2.5)
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
@@ -367,10 +336,3 @@ class ParkourEnvCfg(ManagerBasedRLEnvCfg):
         self.events.foot_friction.params["friction_range"] = (0.75, 0.75)
         self.events.base_com.params["com_range"] = {"x": (0.0, 0.0), "y": (0.0, 0.0), "z": (0.0, 0.0)}
         self.events.encoder_bias.params["bias_range"] = (0.0, 0.0)
-
-
-@configclass
-class ParkourMaxCoordEnvCfg(ParkourEnvCfg):
-    """Parkour locomotion with a maximal-coordinate world-model state."""
-
-    observations: ObservationsCfg = ObservationsCfg(full_state=ObservationsCfg.MaxCoordStateCfg())

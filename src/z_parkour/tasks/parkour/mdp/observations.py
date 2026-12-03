@@ -44,20 +44,6 @@ def gencoord_state(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Ten
     )
 
 
-def maxcoord_state(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """Return blocks of link positions, quaternions, and world-frame twists in configured body order."""
-    data = env.scene[asset_cfg.name].data
-    body_ids = asset_cfg.body_ids
-    positions = data.body_link_pos_w.torch[:, body_ids] - env.scene.env_origins[:, None]
-    orientations = data.body_link_quat_w.torch[:, body_ids]
-    linear_velocities = data.body_link_lin_vel_w.torch[:, body_ids]
-    angular_velocities = data.body_link_ang_vel_w.torch[:, body_ids]
-    return torch.cat(
-        (positions.flatten(1), orientations.flatten(1), linear_velocities.flatten(1), angular_velocities.flatten(1)),
-        dim=-1,
-    )
-
-
 def biased_joint_pos_rel(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
     """返回按编码器偏移修正后的相对默认关节位置。"""
     from isaaclab.envs.mdp import joint_pos_rel
