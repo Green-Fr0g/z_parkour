@@ -1,0 +1,116 @@
+"""Target timing and terrain curriculum regression tests."""
+
+from math import pi
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
+from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
+
+
+class Scene(dict):
+    pass
+
+
+@pytest.fixture
+def setup_env():
+    scene = Scene()
+    origins = torch.zeros(2, 1, 3)
+    origins[1, :, 0] = 8
+    n = 4
+    pos = torch.zeros(n, 3)
+    quat = torch.zeros(n, 4)
+    # Isaac Lab 3 uses xyzw.
+    quat[:, 3] = 1
+    quat[1] = torch.tensor([0, 0, 1, 0])
+    data = SimpleNamespace(
+        root_link_pos_w=SimpleNamespace(torch=pos),
+        root_link_quat_w=SimpleNamespace(torch=quat),
+        root_link_lin_vel_b=SimpleNamespace(torch=pos.clone()),
+        root_link_ang_vel_b=SimpleNamespace(torch=pos.clone()),
+    )
+    scene["robot"] = SimpleNamespace(data=data)
+    goal_sites = origins.unsqueeze(2).clone()
+    goal_sites[..., 0] += 4
+    scene.terrain = SimpleNamespace(
+        terrain_origins=origins,
+        env_origins=pos.clone(),
+        terrain_levels=torch.zeros(n, dtype=torch.long),
+        terrain_types=torch.zeros(n, dtype=torch.long),
+        flat_patches={"target": goal_sites},
+        cfg=SimpleNamespace(terrain_generator=SimpleNamespace(sub_terrains={"stairs": SimpleNamespace(proportion=1)})),
+    )
+    env = SimpleNamespace(
+        scene=scene,
+        num_envs=n,
+        device="cpu",
+        step_dt=0.02,
+        common_step_counter=0,
+        episode_length_buf=torch.zeros(n, dtype=torch.long),
+    )
+    env.sim = SimpleNamespace(vis_marker_registry=SimpleNamespace(clear_debug_vis_callback=lambda handle: None))
+    cmd = ParkourGoalCommand(ParkourGoalCommandCfg(forward_speed_range=(0.6, 0.6)), env)
+    cmd.reset()
+    env.command_manager = SimpleNamespace(get_term=lambda name: cmd)
+    return env, cmd
+
+
+def test_goal_observation_without_upper_limits(setup_env):
+    env, cmd = setup_env
+    cmd.goal_w[0, :2] = torch.tensor([8.0, -2.0])
+    cmd.goal_deadline[0] = 20.0
+    env.common_step_counter = 100
+    assert cmd.goal_observation()[0].tolist() == pytest.approx([8.0, -2.0, 18.0])
+    env.common_step_counter = 1001
+    assert cmd.goal_observation()[0, 2].item() == 0.0
+
+
+def test_turn_deadline_and_dwell(setup_env):
+    env, cmd = setup_env
+    assert cmd.goal_deadline.tolist() == pytest.approx([12, 12 + 1.5 * pi, 12, 12])
+    pos = env.scene["robot"].data.root_link_pos_w.torch
+    for step in range(1, 52):
+        env.common_step_counter = step
+        pos[0, 0] = 0 if step == 25 else 4
+        cmd.compute(env.step_dt)
+        assert cmd.command_counter[0] == (2 if step == 51 else 1)
+    assert cmd.first_goal_reached.tolist() == [True, False, False, False]
+    # A missed goal is replaced only after its grace period.
+    env.common_step_counter = 650
+    cmd.compute(env.step_dt)
+    assert cmd.command_counter[2] == 1
+    env.common_step_counter += 1
+    cmd.compute(env.step_dt)
+    assert cmd.command_counter[2] == 2
+    assert not cmd.first_goal_reached[2]
+
+
+def test_terminal_frame_and_failure_priority(setup_env):
+    env, cmd = setup_env
+    cfg = SimpleNamespace(params={"window": 16})
+    term = SuccessGuidedTerrain(cfg, env)
+    env.common_step_counter = 600  # Terminal frame exactly at the first deadline.
+    env.episode_length_buf[:] = 600
+    env.scene["robot"].data.root_link_pos_w.torch[:, 0] = 4
+    cmd.first_goal_valid[3] = False
+    dones = {"time_out": torch.ones(4, dtype=torch.bool), "terrain_out_bound": torch.tensor([0, 0, 1, 0]).bool()}
+    env.termination_manager = SimpleNamespace(terminated=torch.tensor([0, 1, 0, 0]).bool(), get_term=dones.get)
+    term(env, slice(None), 16, 0.8, 0.25, 0.25)
+    assert term.count.tolist() == [3, 0]
+    assert term.history[0, :3].tolist() == [1, 0, 0]
+
+
+def test_batch_larger_than_window(setup_env):
+    env, _ = setup_env
+    term = SuccessGuidedTerrain(SimpleNamespace(params={"window": 16}), env)
+    cells = torch.arange(80) % 2
+    outcomes = torch.cat((torch.zeros(48), torch.tensor([1, 0] * 16)))
+    term.record(cells, outcomes)
+    assert term.count.tolist() == [40, 40]
+    assert term.history.sum(dim=1).tolist() == [16, 0]
+    term.record(torch.zeros(4, dtype=torch.long), torch.zeros(4))
+    probabilities = term.probabilities(0.8, 0.25, 0.25)
+    assert probabilities.sum().item() == pytest.approx(1)
+    assert probabilities[0] > probabilities[1]

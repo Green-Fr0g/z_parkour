@@ -142,6 +142,25 @@ G1_23DOF_AMP_LINK_NAMES = [
     "right_wrist_roll_rubber_hand",
 ]
 
+
+G1_23DOF_FULL_STATE_LINK_NAMES = [
+    "pelvis",
+    "torso_link",
+    "left_hip_roll_link",
+    "left_knee_link",
+    "left_ankle_roll_link",
+    "right_hip_roll_link",
+    "right_knee_link",
+    "right_ankle_roll_link",
+    "left_shoulder_roll_link",
+    "left_elbow_link",
+    "left_wrist_roll_rubber_hand",
+    "right_shoulder_roll_link",
+    "right_elbow_link",
+    "right_wrist_roll_rubber_hand",
+]
+
+
 def _g1_23dof_actuator_value(joint_name: str, attribute: str) -> float | None:
     """Resolve one actuator parameter for a G1 23-DOF joint."""
     for actuator_cfg in G1_23DOF_CFG.actuators.values():

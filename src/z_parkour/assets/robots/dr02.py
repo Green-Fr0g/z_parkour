@@ -191,6 +191,25 @@ DR02_AMP_LINK_NAMES = [
     "right_wrist_y_link",
 ]
 
+
+DR02_FULL_STATE_LINK_NAMES = [
+    "base_link",
+    "body",
+    "left_hip_x_link",
+    "left_knee_link",
+    "left_ankle_x_link",
+    "right_hip_x_link",
+    "right_knee_link",
+    "right_ankle_x_link",
+    "left_shoulder_x_link",
+    "left_elbow_link",
+    "left_wrist_y_link",
+    "right_shoulder_x_link",
+    "right_elbow_link",
+    "right_wrist_y_link",
+]
+
+
 def _dr02_actuator_value(joint_name: str, attribute: str) -> float | None:
     """Resolve one actuator parameter for a DR02 joint."""
     for actuator_cfg in DR02_CFG.actuators.values():

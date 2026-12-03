@@ -85,7 +85,7 @@ uv run --extra superamp python scripts/superamp/play.py \
   - 指令：`ParkourGoalCommand`；奖励：速度跟踪、根部 xy 角速度、关节加速度、动作变化率、软限位；终止：超时、出界、姿态；课程：`terrain_levels` 按跟踪分数升降。
 - `src/z_lab/tasks/superamp/config/g1_23/superamp_vision_env_cfg.py`：绑定 G1 23-DOF 资产、关节/连杆顺序、相机安装位姿（D435 相对 `torso_link`）、动作 scale、奖励权重、专家 NPZ 目录、随机化 body 列表。
 - `src/z_lab/tasks/superamp/mdp/`
-  - `parkour_commands.py`：从 tile `flat_patches["target"]` 采样世界系目标，按机器人位姿生成机身系 `(vx, vy, ωz)`，含减速与 heading gain、`waypoint` 观测、跟踪 metrics。
+  - `commands.py`：从 tile `flat_patches["target"]` 采样世界系目标，按机器人位姿生成机身系 `(vx, vy, ωz)`，含减速与 heading gain、`waypoint` 观测、跟踪 metrics。
   - `observations.py`：`DepthImage`（读取/裁剪/归一化）、`HiwDepthImage`、`NysDepthImage`、`gencoord_state`、`maxcoord_state`、`parkour_waypoint`。
   - `events.py`：`randomize_camera_mount`（直接改 multi-mesh ray caster 的 per-env 外参）、`ResetFromExpertMotion`（专家 NPZ 复位）。
   - `curriculums.py`、`rewards.py`、`physics.py`（含 Newton/PhysX/OvPhysX presets）。
@@ -146,6 +146,61 @@ uv run --extra superamp python scripts/superamp/play.py \
   - `assets/data/motions/amp/<robot>/run/`：`jog_*`、`arc_jog_*`。
   - `assets/data/motions/config/<robot>_amp_{all,walk,walk_run}.yaml`：批量转换配置。`_all` = recovery + walk + run（34 条路径），`_walk` = 仅 walk（22 条），`_walk_run` = walk + run（33 条，不含 recovery）。
 - 尚未迁移：`assets/data/motions/motion_tracking/`（只含 `dance.csv`，非 AMP）、AMP / supermimic / superamp 任务与训练栈。`.gitattributes` 已将 `*.csv`、`*.npz` 纳入 Git LFS（`*.npz` 规则用于生成物）。
+
+### 3.5 包结构骨架（任务端已接通）
+
+项目只有一个任务族：`parkour`。可微世界模型是运行库而非任务，放在 `z_parkour/world_model`。
+
+```
+src/z_parkour/
+├── assets/                    # 机器人配置与资产（见 3.4）
+├── tasks/                     # 只有 parkour 一个任务
+│   ├── __init__.py            # import_packages + 显式 import parkour
+│   └── parkour/
+│       ├── parkour_env_cfg.py # 共享 ManagerBasedRLEnvCfg（场景/指令/动作/观测/事件/奖励/终止/课程）
+│       ├── config/g1_23/
+│       │   ├── __init__.py    # gym.register 两个任务 ID
+│       │   ├── parkour_env_cfg.py   # G1 23-DOF 绑定（资产、相机位姿、关节/连杆、奖励权重）
+│       │   ├── agents/rsl_rl_ppo_cfg.py
+│       │   └── motions/       # 专家 NPZ（本地生成，不入库）
+│       ├── mdp/               # commands / observations / events / rewards / curriculums / physics / actions
+│       ├── terrains/          # terrain_cfg.py（tile 预设）+ terrains.py（高度场/网格生成器）
+│       ├── utils/             # depth_augmentation.py
+│       └── rl_cfg/            # 训练配置模板（待填）
+└── world_model/               # 可微世界模型运行时（从 z_lab supermimic/superamp 移植）
+    ├── envs/  learners/  models/  runners/  storage/  kinematics/  utils/
+```
+
+**任务 ID**：`ZParkour-Parkour-GenCoord-G1-23DOF`、`ZParkour-Parkour-MaxCoord-G1-23DOF`（`entry_point=isaaclab.envs:ManagerBasedRLEnv`，带 `env_cfg_entry_point` 与 `rsl_rl_cfg_entry_point`）。
+
+**Isaac Lab 输出契约**（已在冒烟测试中验证）：
+
+| 组 | 形状 | 说明 |
+| --- | --- | --- |
+| `actor` | `(75,)` | 投影重力 3 + 根部角速度 3 + biased 关节位置 23 + 关节速度 23 + 上一步动作 23 |
+| `full_state` | `(59,)` GenCoord / `(182,)` MaxCoord | `13 + 2J`；MaxCoord 为 `13 × 14` 连杆 |
+| `goal` | `(3,)` | `[vx, vy, ωz]` |
+| `waypoint` | `(4,)` | 目标 xy（环境局部）+ 前向速度上限 + 偏航上限 |
+| `vision.depth` | `(N, 1, 18, 36)` | 干净深度，裁剪 `(9,9,14,14)`、量程 `(0.3, 2.0)`、归一化到 [0,1] |
+| `vision.depth_hiw` | `(N, 1, 18, 36)` | HIW 噪声深度（量程噪声/白块/模糊/整帧 dropout） |
+
+动作维度 23（`joint_pos`，`preserve_order=True`，scale 取 `G1_23DOF_ACTION_SCALE`）。`compute_final_obs=True`，终止时 `extras["final_obs"]` 带 `full_state` / `vision`。
+
+**本地跑通方式**（专家 NPZ 需要先由 CSV 转换生成，不入库）：
+
+```bash
+mkdir -p src/z_parkour/tasks/parkour/config/g1_23/motions
+uv run python scripts/motion/csv_to_npz.py \
+  --input_file src/z_parkour/assets/data/motions/amp/g1_23/walk/walk_forward_loop_002__A022_from_g1_g1_23.csv \
+  --input_fps 120 --output_fps 50 --robot_name g1_23 --root_link_name pelvis \
+  --csv_joint_names <23 个关节名，顺序同 G1_23DOF_DOF_ORDER> \
+  --output_name src/z_parkour/tasks/parkour/config/g1_23/motions/walk_forward_loop_002__A022_from_g1_g1_23.npz \
+  --physics newton_mjwarp --visual none
+```
+
+本机内存 15 GB / 显存 6 GB，冒烟测试需把 `terrain_generator.num_rows/num_cols` 调小、`num_envs=1`，否则会被 OOM 杀掉。
+
+任务注册写在 `tasks/parkour/config/<robot>/__init__.py` 的 `gym.register` 中；`tasks/__init__.py` 的 `import_packages` 会递归导入所有包（`utils`、`.mdp` 除外）。
 
 ## 4. 关键契约（移植时必须保持一致）
 
