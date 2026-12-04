@@ -55,9 +55,10 @@ def foot_contact(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg) -> torch.Tens
 def foot_contact_force(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg, history_length: int) -> torch.Tensor:
     """Mean net contact force per foot over one control step, world frame, newtons (world-model labels ``f1``).
 
-    Averages the first ``history_length`` entries of the contact-sensor history. The history advances once
-    per sensor update; when the physics backend runs its substeps eagerly that is once per physics tick,
-    otherwise the entries repeat the final substep of the step.
+    Averages the newest ``history_length`` entries of the contact-sensor history. The sensor refreshes every
+    physics substep (``scene.lazy_sensor_update = False``, ``update_period = 0``) and the history length is
+    the decimation, so the mean covers exactly the substeps of this control step, matching the transition
+    the world model predicts. Without the eager refresh the entries would repeat one control step each.
     """
     data = env.scene.sensors[sensor_cfg.name].data
     forces = data.net_forces_w_history.torch[:, :history_length, sensor_cfg.body_ids]

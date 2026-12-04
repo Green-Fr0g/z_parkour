@@ -52,10 +52,16 @@ class SceneCfg(InteractiveSceneCfg):
     )
     robot: ArticulationCfg = MISSING
     depth_camera: MultiMeshRayCasterCameraCfg = MISSING
+    # The world-model force labels average the physics substeps of one control step, so the contact history
+    # must advance on every substep instead of once per control step. ``history_length`` is set to the
+    # decimation in ``__post_init__``. A zero update period refreshes the sensor on every substep; the other
+    # sensors (the depth camera at 50 Hz) keep their own periods and refresh once per control step.
     contact_forces = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*",
         history_length=4,
+        update_period=0.0,
     )
+    lazy_sensor_update: bool = False
     sky_light = AssetBaseCfg(
         prim_path="/World/skyLight",
         spawn=sim_utils.DomeLightCfg(
@@ -223,11 +229,12 @@ class ObservationsCfg:
             func=mdp.foot_contact,
             params={"sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True)},
         )
+        # Averaged over the decimation substeps; the default is replaced by the decimation in ``__post_init__``.
         foot_contact_force = ObsTerm(
             func=mdp.foot_contact_force,
             params={
                 "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-                "history_length": 0,
+                "history_length": 4,
             },
         )
 
@@ -404,6 +411,9 @@ class ParkourEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.physics = mdp.ComplexPhysicsCfg()
         self.sim.physics_material = self.scene.terrain.physics_material
+        # One history entry per physics substep, so the mean spans exactly one control step.
+        self.scene.contact_forces.history_length = self.decimation
+        self.observations.world_model.foot_contact_force.params["history_length"] = self.decimation
         self.viewer.eye = (1.5, 1.5, 1.5)
         self.viewer.origin_type = "asset_root"
         self.viewer.asset_name = "robot"
