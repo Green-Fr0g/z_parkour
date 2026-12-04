@@ -46,11 +46,16 @@ class SceneCfg(InteractiveSceneCfg):
             dynamic_friction=1.0,
             restitution=0.0,
         ),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.35, 0.38, 0.4)),
+        visual_material=sim_utils.PreviewSurfaceCfg(
+            diffuse_color=(0.35, 0.38, 0.4),
+        ),
     )
     robot: ArticulationCfg = MISSING
     depth_camera: MultiMeshRayCasterCameraCfg = MISSING
-    contact_forces = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/.*", history_length=4)
+    contact_forces = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/.*",
+        history_length=4,
+    )
     sky_light = AssetBaseCfg(
         prim_path="/World/skyLight",
         spawn=sim_utils.DomeLightCfg(
@@ -112,20 +117,30 @@ class EventsCfg:
     foot_friction = EventTerm(
         func=mdp.randomize_foot_friction,
         mode="startup",
-        params={"asset_cfg": SceneEntityCfg("robot"), "friction_range": (0.3, 1.2)},
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "friction_range": (0.3, 1.2),
+        },
     )
     base_com = EventTerm(
         func=mdp.randomize_torso_com,
         mode="startup",
         params={
             "asset_cfg": SceneEntityCfg("robot"),
-            "com_range": {"x": (-0.025, 0.025), "y": (-0.05, 0.05), "z": (-0.05, 0.05)},
+            "com_range": {
+                "x": (-0.025, 0.025),
+                "y": (-0.05, 0.05),
+                "z": (-0.05, 0.05),
+            },
         },
     )
     encoder_bias = EventTerm(
         func=mdp.randomize_encoder_bias,
         mode="startup",
-        params={"asset_cfg": SceneEntityCfg("robot"), "bias_range": (-0.01, 0.01)},
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "bias_range": (-0.01, 0.01),
+        },
     )
     reset_from_expert = EventTerm(
         func=mdp.ResetFromExpertMotion,
@@ -141,7 +156,7 @@ class EventsCfg:
 
 @configclass
 class ObservationsCfg:
-    """Proprioception, world-model state, velocity goal, waypoint, and vision."""
+    """Proprioception, goal, world-model labels, and vision."""
 
     @configclass
     class ActorCfg(ObsGroup):
@@ -151,11 +166,15 @@ class ObservationsCfg:
         base_ang_vel = ObsTerm(func=mdp.base_ang_vel)
         joint_pos = ObsTerm(
             func=mdp.biased_joint_pos_rel,
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True)},
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            },
         )
         joint_vel = ObsTerm(
             func=mdp.joint_vel_rel,
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True)},
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            },
         )
         actions = ObsTerm(func=mdp.last_action)
 
@@ -164,54 +183,74 @@ class ObservationsCfg:
             self.concatenate_terms = True
 
     @configclass
-    class WaypointCfg(ObsGroup):
-        """Active parkour waypoint with forward speed and yaw rate limits."""
-
-        target = ObsTerm(func=mdp.parkour_waypoint, params={"command_name": "base_velocity"})
-
-        def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = True
-
-    @configclass
-    class TimedGoalCfg(ObsGroup):
-        target = ObsTerm(func=mdp.timed_goal, params={"command_name": "base_velocity"})
-
-    @configclass
     class GoalCfg(ObsGroup):
-        """Commanded planar velocity and yaw rate."""
+        """Velocity goal for the policy and the world-frame goal record for imagination.
 
-        velocity = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        The body-frame goal and the remaining time are projections of ``record`` by the current pose, so
+        they are recomputed by whoever consumes them instead of being observed separately.
+        """
 
-        def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = True
-
-    @configclass
-    class GenCoordStateCfg(ObsGroup):
-        """Floating-base and joint state in the configured joint order."""
-
-        state = ObsTerm(
-            func=mdp.gencoord_state,
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True)},
+        velocity = ObsTerm(
+            func=mdp.generated_commands,
+            params={
+                "command_name": "base_velocity",
+            },
+        )
+        record = ObsTerm(
+            func=mdp.parkour_goal_record,
+            params={
+                "command_name": "base_velocity",
+            },
         )
 
         def __post_init__(self) -> None:
             self.enable_corruption = False
-            self.concatenate_terms = True
+            self.concatenate_terms = False
+
+    @configclass
+    class WorldModelCfg(ObsGroup):
+        """Simulator state plus the world model's foot contact and force labels.
+
+        Terrain features and the simulation context are not observed: the height map is queried from
+        ``state`` and the randomized dynamics live on the environment.
+        """
+
+        state = ObsTerm(
+            func=mdp.gencoord_state,
+            params={"asset_cfg": SceneEntityCfg("robot", preserve_order=True)},
+        )
+        foot_contact = ObsTerm(
+            func=mdp.foot_contact,
+            params={"sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True)},
+        )
+        foot_contact_force = ObsTerm(
+            func=mdp.foot_contact_force,
+            params={
+                "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+                "history_length": 0,
+            },
+        )
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = False
+            self.concatenate_terms = False
 
     @configclass
     class VisionCfg(ObsGroup):
         """Cropped single-channel depth normalized to [0, 1]."""
 
-        depth = ObsTerm(
+        depth_clean = ObsTerm(
             func=mdp.DepthImage,
-            params={"sensor_cfg": SceneEntityCfg("depth_camera"), "crop": (9, 9, 14, 14), "depth_range": (0.3, 2.0)},
+            params={
+                "sensor_cfg": SceneEntityCfg("depth_camera"),
+                "crop": (9, 9, 14, 14),
+                "depth_range": (0.3, 2.0),
+            },
         )
-        depth_hiw = depth.replace(
+        depth_noisy = depth_clean.replace(
             func=mdp.HiwDepthImage,
             params={
-                **depth.params,
+                **depth_clean.params,
                 "noise_std": 0.01,
                 "patch_hw": (3, 5),
                 "patch_probability": 0.1,
@@ -227,12 +266,9 @@ class ObservationsCfg:
             self.concatenate_terms = False
 
     actor: ActorCfg = ActorCfg()
-    full_state: GenCoordStateCfg = GenCoordStateCfg()
     goal: GoalCfg = GoalCfg()
+    world_model: WorldModelCfg = WorldModelCfg()
     vision: VisionCfg = VisionCfg()
-
-    timed_goal: TimedGoalCfg = TimedGoalCfg()
-    waypoint: WaypointCfg = WaypointCfg()
 
 
 @configclass
@@ -259,27 +295,51 @@ class RewardsCfg:
     still = RewTerm(
         func=mdp.standing_foot_contact,
         weight=0.0,
-        params={"command_name": "base_velocity", "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True)},
+        params={
+            "command_name": "base_velocity",
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
     )
     track_lin_vel_xy = RewTerm(
         func=mdp.track_anchor_lin_vel_xy,
         weight=0.0,
-        params={"std": 1.0, "command_name": "base_velocity", "anchor_cfg": SceneEntityCfg("robot")},
+        params={
+            "std": 1.0,
+            "command_name": "base_velocity",
+            "anchor_cfg": SceneEntityCfg("robot"),
+        },
     )
     track_ang_vel_z = RewTerm(
         func=mdp.track_anchor_angular_velocity,
         weight=0.0,
-        params={"std": 1.0, "command_name": "base_velocity", "anchor_cfg": SceneEntityCfg("robot")},
+        params={
+            "std": 1.0,
+            "command_name": "base_velocity",
+            "anchor_cfg": SceneEntityCfg("robot"),
+        },
     )
     body_ang_vel_xy_l2 = RewTerm(
-        func=mdp.body_ang_vel_xy_l2, weight=0.0, params={"std": 1.0, "body_cfg": SceneEntityCfg("robot")}
+        func=mdp.body_ang_vel_xy_l2,
+        weight=0.0,
+        params={
+            "std": 1.0,
+            "body_cfg": SceneEntityCfg("robot"),
+        },
     )
-    joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=0.0)
-    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=0.0)
+    joint_acc_l2 = RewTerm(
+        func=mdp.joint_acc_l2,
+        weight=0.0,
+    )
+    action_rate_l2 = RewTerm(
+        func=mdp.action_rate_l2,
+        weight=0.0,
+    )
     joint_pos_limits = RewTerm(
         func=mdp.joint_pos_limits,
         weight=0.0,
-        params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True)},
+        params={
+            "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+        },
     )
 
 
@@ -287,9 +347,24 @@ class RewardsCfg:
 class TerminationsCfg:
     """End an episode at the time limit, out of bounds, or when the root tilts too far."""
 
-    time_out = DoneTerm(func=mdp.time_out, time_out=True)
-    terrain_out_bound = DoneTerm(func=mdp.terrain_out_of_bounds, time_out=True, params={"distance_buffer": 2.0})
-    bad_orientation = DoneTerm(func=mdp.bad_orientation, params={"limit_angle": math.radians(70.0)})
+    time_out = DoneTerm(
+        func=mdp.time_out,
+        time_out=True,
+    )
+    terrain_out_bound = DoneTerm(
+        func=mdp.terrain_out_of_bounds,
+        time_out=True,
+        params={
+            "distance_buffer": 2.0,
+        },
+    )
+    bad_orientation = DoneTerm(
+        func=mdp.bad_orientation,
+        time_out=False,
+        params={
+            "limit_angle": math.radians(70.0),
+        },
+    )
 
 
 @configclass
@@ -298,7 +373,12 @@ class CurriculumCfg:
 
     terrain_levels = CurrTerm(
         func=mdp.SuccessGuidedTerrain,
-        params={"window": 16, "target": 0.8, "neighbor": 0.25, "group_adapt": 0.25},
+        params={
+            "window": 16,
+            "target": 0.8,
+            "neighbor": 0.25,
+            "group_adapt": 0.25,
+        },
     )
 
 

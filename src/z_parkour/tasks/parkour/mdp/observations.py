@@ -15,25 +15,27 @@ if TYPE_CHECKING:
     from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
 
 
-def timed_goal(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
-    """Body-relative goal XY and remaining seconds."""
-    return env.command_manager.get_term(command_name).goal_observation()
+def parkour_goal_record(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """World-frame goal record the imagination advances on its own.
 
-
-def parkour_waypoint(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
-    """Return environment-local target x/y (m) and limits on forward speed (m/s) and yaw rate (rad/s)."""
-    command = env.command_manager.get_term(command_name)
-    target_xy = command.goal_w[:, :2] - env.scene.env_origins[:, :2]
-    return torch.cat((target_xy, command.speed_limits), dim=-1)
+    Layout: target x, target y (m, world), forward speed limit (m/s), yaw rate limit (rad/s), elapsed time
+    and allotted time on this goal (s). Storing the world target instead of the derived command lets the
+    world model recompute the velocity from its predicted pose and advance the clock while it imagines.
+    """
+    return env.command_manager.get_term(command_name).goal_record()
 
 
 def gencoord_state(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """Return the root link pose, joint positions, world-frame root twist, and joint velocities."""
+    """Return the world-frame root pose, joint positions, root twist, and joint velocities in joint order.
+
+    Positions stay in world coordinates so they can be queried against the terrain height map without an
+    environment-origin offset.
+    """
     data = env.scene[asset_cfg.name].data
     joint_ids = asset_cfg.joint_ids
     return torch.cat(
         (
-            data.root_link_pos_w.torch - env.scene.env_origins,
+            data.root_link_pos_w.torch,
             data.root_link_quat_w.torch,
             data.joint_pos.torch[:, joint_ids],
             data.root_link_lin_vel_w.torch,
@@ -42,6 +44,24 @@ def gencoord_state(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Ten
         ),
         dim=-1,
     )
+
+
+def foot_contact(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Instantaneous per-foot contact flag at the end of the control step (world-model labels ``c1``)."""
+    forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    return (forces.norm(dim=-1) > 1.0).to(forces.dtype)
+
+
+def foot_contact_force(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg, history_length: int) -> torch.Tensor:
+    """Mean net contact force per foot over one control step, world frame, newtons (world-model labels ``f1``).
+
+    Averages the first ``history_length`` entries of the contact-sensor history. The history advances once
+    per sensor update; when the physics backend runs its substeps eagerly that is once per physics tick,
+    otherwise the entries repeat the final substep of the step.
+    """
+    data = env.scene.sensors[sensor_cfg.name].data
+    forces = data.net_forces_w_history.torch[:, :history_length, sensor_cfg.body_ids]
+    return forces.mean(dim=1)
 
 
 def biased_joint_pos_rel(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:

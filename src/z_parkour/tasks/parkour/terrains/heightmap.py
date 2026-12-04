@@ -1,11 +1,9 @@
-"""World-space terrain heights and differentiable local patches."""
+"""Shared terrain height map with world-coordinate queries."""
 
 import math
 
 import torch
 import warp as wp
-
-from isaaclab.utils.math import quat_apply, yaw_quat
 
 
 @wp.kernel
@@ -34,9 +32,6 @@ class TerrainHeightMap:
         self.origin_xy = origin_xy
         self.resolution = resolution
         self._origin = heights.new_tensor(origin_xy)
-        offsets = torch.arange(-10, 11, device=heights.device, dtype=heights.dtype) * 0.1
-        x, y = torch.meshgrid(offsets, offsets, indexing="ij")
-        self._patch_grid = torch.stack((x, y, torch.zeros_like(x)), dim=-1)
 
     @classmethod
     def from_mesh(cls, mesh: wp.Mesh, bounds: tuple, resolution: float = 0.04) -> "TerrainHeightMap":
@@ -80,10 +75,3 @@ class TerrainHeightMap:
             & (self.valid[i + 1, j + 1] | (u * v == 0))
         )
         return height, valid
-
-    def local_patch(self, root_pos_w: torch.Tensor, root_quat_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return a heading-aligned 21 × 21 patch of terrain height minus root height, in meters."""
-        heading = yaw_quat(root_quat_w)[..., None, None, :]
-        xy = root_pos_w[..., None, None, :2] + quat_apply(heading, self._patch_grid)[..., :2]
-        height, valid = self.query(xy)
-        return height - root_pos_w[..., None, None, 2], valid

@@ -30,9 +30,10 @@ from .observations import (
     HiwDepthImage,
     NysDepthImage,
     biased_joint_pos_rel,
+    foot_contact,
+    foot_contact_force,
     gencoord_state,
-    parkour_waypoint,
-    timed_goal,
+    parkour_goal_record,
 )
 from .physics import ComplexPhysicsCfg
 from .rewards import (

@@ -57,14 +57,19 @@ def setup_env():
     return env, cmd
 
 
-def test_goal_observation_without_upper_limits(setup_env):
+def test_goal_record_tracks_world_target_and_clock(setup_env):
     env, cmd = setup_env
     cmd.goal_w[0, :2] = torch.tensor([8.0, -2.0])
     cmd.goal_deadline[0] = 20.0
+    cmd._goal_start_step[0] = 90
     env.common_step_counter = 100
-    assert cmd.goal_observation()[0].tolist() == pytest.approx([8.0, -2.0, 18.0])
-    env.common_step_counter = 1001
-    assert cmd.goal_observation()[0, 2].item() == 0.0
+    record = cmd.goal_record()[0]
+    # World-frame target, speed limits, elapsed and allotted seconds.
+    assert record.tolist() == pytest.approx([8.0, -2.0, 0.6, 1.0, 0.2, 20.0])
+    # A standing environment commands no forward speed but keeps its target and clock.
+    cmd._is_standing_env[0] = True
+    assert cmd.goal_record()[0, 2].item() == 0.0
+    assert cmd.goal_record()[0, 4].item() == pytest.approx(0.2)
 
 
 def test_turn_deadline_and_dwell(setup_env):

@@ -31,10 +31,7 @@ def test_task_registrations():
         env_cfg = env_cfg_cls()
         assert env_cfg.decimation == 4
         assert env_cfg.sim.dt == 0.005
-        assert (
-            env_cfg.observations.full_state.state.params["asset_cfg"].joint_names
-            == env_cfg.actions.joint_pos.joint_names
-        )
+        assert not hasattr(env_cfg.observations, "full_state")
         assert len(env_cfg.actions.joint_pos.joint_names) == 23
         assert "vision" in env_cfg.observations.__class__.__dict__ or hasattr(env_cfg.observations, "vision")
         assert "rsl_rl_cfg_entry_point" in spec.kwargs

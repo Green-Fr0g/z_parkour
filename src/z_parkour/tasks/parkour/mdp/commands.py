@@ -71,12 +71,6 @@ class ParkourGoalCommand(CommandTerm):
         """Episode target on the support surface in world coordinates [m]."""
         return self._goal_w
 
-    @property
-    def speed_limits(self) -> torch.Tensor:
-        """Return each environment's forward speed (m/s) and yaw rate (rad/s) limits."""
-        yaw_limit = torch.full_like(self._forward_speed_limit, self.cfg.max_yaw_rate)
-        return torch.stack((self._forward_speed_limit, yaw_limit), dim=-1)
-
     def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
         levels = self.terrain.terrain_levels[env_ids]
         columns = self.terrain.terrain_types[env_ids]
@@ -107,7 +101,6 @@ class ParkourGoalCommand(CommandTerm):
         self._goal_start_step[env_ids] = self._env.common_step_counter
         self._hold_steps[env_ids] = 0
         self.time_left[env_ids] = self.goal_deadline[env_ids]
-        self._write_command(env_ids)
 
     @property
     def standing_requested(self) -> torch.Tensor:
@@ -120,30 +113,23 @@ class ParkourGoalCommand(CommandTerm):
         delta = self.goal_w[env_ids, :2] - self.robot.data.root_link_pos_w.torch[env_ids, :2]
         return delta.norm(dim=-1) <= self.cfg.waypoint_radius, self.goal_deadline[env_ids] - elapsed
 
-    def _record_arrival(self, env_ids, at_goal, remaining):
-        self.first_goal_reached[env_ids] |= (self.command_counter[env_ids] == 1) & at_goal & (remaining >= 0)
-
     def finish_episode(self, env_ids):
         """Include the terminal physics frame, before Isaac Lab resets the robot."""
-        self._record_arrival(env_ids, *self._goal_status(env_ids))
+        at_goal, remaining = self._goal_status(env_ids)
+        self.first_goal_reached[env_ids] |= (self.command_counter[env_ids] == 1) & at_goal & (remaining >= 0)
         return self.first_goal_reached[env_ids]
 
-    def compute(self, dt: float):
+    def compute(self, dt: float) -> None:
         """Replace the current goal after cumulative dwell or deadline plus dwell grace."""
         self._update_metrics()
-        ids = slice(None)
-        at_goal, remaining = self._goal_status(ids)
-        self._record_arrival(ids, at_goal, remaining)
-        advanced = self._env.common_step_counter > self._goal_start_step
-        self._hold_steps += (at_goal & advanced).long()
+        at_goal, remaining = self._goal_status(slice(None))
+        reached = (self.command_counter == 1) & at_goal & (remaining >= 0)
+        self.first_goal_reached |= reached
+        self._hold_steps += (at_goal & (self._env.common_step_counter > self._goal_start_step)).long()
         self.time_left[:] = remaining.clamp_min(0)
         done = self._hold_steps >= ceil(self.cfg.goal_hold_s / dt)
-        replace_ids = (done | (remaining < -self.cfg.goal_hold_s)).nonzero().flatten()
-        self._resample(replace_ids)
+        self._resample((done | (remaining < -self.cfg.goal_hold_s)).nonzero().flatten())
         self._update_command()
-
-    def _update_command(self) -> None:
-        self._write_command(slice(None))
 
     def _goal_offset_b(self, env_ids):
         robot_data = self.robot.data
@@ -151,15 +137,19 @@ class ParkourGoalCommand(CommandTerm):
         offset_w[:, 2] = 0.0
         return quat_apply_inverse(yaw_quat(robot_data.root_link_quat_w.torch[env_ids]), offset_w)
 
-    def goal_observation(self):
-        """TGI goal in the robot's yaw frame and time left, including the terminal frame."""
-        xy = self._goal_offset_b(slice(None))[:, :2]
-        xy = xy.masked_fill(self._is_standing_env[:, None], 0.0)
-        elapsed = (self._env.common_step_counter - self._goal_start_step) * self._env.step_dt
-        remaining = (self.goal_deadline - elapsed).clamp_min(0)
-        return torch.cat((xy, remaining[:, None]), dim=1)
+    def goal_record(self) -> torch.Tensor:
+        """World-frame goal, speed limits, and the goal clock, which the imagination advances itself.
 
-    def _write_command(self, env_ids: Sequence[int] | slice) -> None:
+        Layout: target x, target y (m, world), forward speed limit (m/s), yaw rate limit (rad/s), elapsed
+        and allotted time (s). Standing environments keep their target unset but a zero speed limit.
+        """
+        elapsed = (self._env.common_step_counter - self._goal_start_step) * self._env.step_dt
+        yaw_limit = self._forward_speed_limit.new_full(self._forward_speed_limit.shape, self.cfg.max_yaw_rate)
+        limits = torch.stack((self._forward_speed_limit, yaw_limit), dim=-1)
+        limits[self._is_standing_env, 0] = 0.0
+        return torch.cat((self._goal_w[:, :2], limits, elapsed[:, None], self.goal_deadline[:, None]), dim=1)
+
+    def _update_command(self, env_ids: Sequence[int] | slice = slice(None)) -> None:
         offset_b = self._goal_offset_b(env_ids)
         distance = offset_b[:, :2].norm(dim=-1)
         active = distance > self.cfg.waypoint_radius
@@ -195,6 +185,7 @@ class ParkourGoalCommand(CommandTerm):
         self.metrics["error_vel_yaw"][env_ids] = mean_error_yaw
         self.first_goal_reached[env_ids] = False
         extras = super().reset(env_ids)
+        self._update_command(env_ids)
         index_fill_(self._error_xy_sum, env_ids, 0.0)
         index_fill_(self._error_yaw_sum, env_ids, 0.0)
         index_fill_(self._step_count, env_ids, 0.0)

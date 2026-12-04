@@ -78,8 +78,10 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         # ------------------------------observations------------------------------
         self.observations.actor.joint_pos.params["asset_cfg"].joint_names = self.joint_names
         self.observations.actor.joint_vel.params["asset_cfg"].joint_names = self.joint_names
-
-        self.observations.full_state.state.params["asset_cfg"].joint_names = self.joint_names
+        wm = self.observations.world_model
+        wm.state.params["asset_cfg"].joint_names = self.joint_names
+        wm.foot_contact.params["sensor_cfg"].body_names = self.foot_links
+        wm.foot_contact_force.params["sensor_cfg"].body_names = self.foot_links
 
         # ------------------------------rewards------------------------------
         self.rewards.foothold.weight = -3.0

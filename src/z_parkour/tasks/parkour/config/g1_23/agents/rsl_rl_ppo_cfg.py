@@ -13,7 +13,7 @@ class G1_23DOFParkourPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     max_iterations = 100_001
     save_interval = 200
     experiment_name = "g1_23dof_parkour"
-    obs_groups = {"actor": ["actor", "goal", "timed_goal"], "critic": ["actor", "goal", "timed_goal"]}
+    obs_groups = {"actor": ["actor", "goal"], "critic": ["actor", "goal"]}
     actor = RslRlMLPModelCfg(
         hidden_dims=[512, 256, 128],
         activation="elu",
