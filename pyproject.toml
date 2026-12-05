@@ -20,6 +20,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "isaaclab==3.0.0",
     "tensorboard",
+    "tensordict",
     "viser>=1.0.24",
 ]
 
@@ -93,7 +94,7 @@ override-dependencies = [
 "torchvision" = { index = "pytorch-cu130" }
 
 [tool.uv.build-backend]
-module-name = "z_parkour"
+module-name = ["z_parkour", "world_model"]
 
 [tool.ruff]
 line-length = 120

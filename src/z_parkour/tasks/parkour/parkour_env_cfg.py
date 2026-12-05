@@ -254,7 +254,7 @@ class ObservationsCfg:
                 "depth_range": (0.3, 2.0),
             },
         )
-        depth_noisy = depth_clean.replace(
+        depth = depth_clean.replace(
             func=mdp.HiwDepthImage,
             params={
                 **depth_clean.params,
