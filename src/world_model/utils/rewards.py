@@ -7,15 +7,18 @@ applies the configured weights and control-step duration.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 import torch
 
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
+from z_parkour.tasks.parkour.utils.foot_support import foothold_penalty, sole_sample_grid
+
 if TYPE_CHECKING:
     from world_model.modules import DynamicsOutput, VisionDynamicsOutput
+    from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
 
 def track_lin_vel_xy(
@@ -81,27 +84,6 @@ def foot_slip(
     return (1.0 - standing_requested.to(foot_contact_prob)) * slip
 
 
-def foothold(
-    foot_pos_w: torch.Tensor,
-    foot_quat_w: torch.Tensor,
-    foot_contact_prob: torch.Tensor,
-    sole_points_local: torch.Tensor,
-    height_query: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
-) -> torch.Tensor:
-    """Sum unsupported fractions of the soles weighted by contact probability.
-
-    Sole sample points have shape (num_points, 3) in foot-link coordinates.
-    The height query maps world XY points to heights and a validity mask.
-    Vertical distance to that surface approximates support.
-    """
-    samples = foot_pos_w.unsqueeze(-2) + quat_apply(foot_quat_w.unsqueeze(-2), sole_points_local.to(foot_pos_w))
-    height, valid = height_query(samples[..., :2])
-    distance = (samples[..., 2] - height).abs()
-    support = torch.sigmoid((0.03 - distance) / 0.01)
-    supported_fraction = torch.where(valid, support, 0.0).mean(dim=-1)
-    return ((1.0 - supported_fraction) * foot_contact_prob).sum(dim=-1)
-
-
 class ParkourRewards:
     """Score predicted GenCoord transitions with the simulator task's reward weights."""
 
@@ -116,7 +98,7 @@ class ParkourRewards:
         root_name: str,
         anchor_name: str,
         foot_names: Sequence[str],
-        height_query: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]] | None = None,
+        height_map: TerrainHeightMap | None = None,
     ) -> None:
         if not math.isfinite(dt) or dt <= 0:
             raise ValueError("Control step duration must be finite and positive.")
@@ -128,7 +110,7 @@ class ParkourRewards:
         self._root = body_names.index(root_name)
         self._anchor = body_names.index(anchor_name)
         self._feet = [body_names.index(name) for name in foot_names]
-        self._height_query = height_query
+        self._height_map = height_map
 
         self._tracking_std = {}
         for name in ("track_lin_vel_xy", "track_ang_vel_z", "body_ang_vel_xy_l2"):
@@ -143,15 +125,9 @@ class ParkourRewards:
 
         self._sole_points = None
         if "foothold" in self._weights:
-            if height_query is None:
-                raise ValueError("The foothold reward requires a world-space terrain height query.")
-            sole = params["foothold"]
-            indices = self._joint_limits.new_tensor(range(5))
-            x = sole["sole_local_x_start"] + sole["sole_local_x_spacing"] * indices
-            y = sole["sole_local_y_start"] + sole["sole_local_y_spacing"] * indices[:3]
-            xy = torch.cartesian_prod(x, y)
-            z = torch.full_like(xy[:, :1], sole["sole_local_z"])
-            self._sole_points = torch.cat((xy, z), dim=-1)
+            if height_map is None:
+                raise ValueError("The foothold reward requires a terrain height map.")
+            self._sole_points = sole_sample_grid(self._joint_limits, **params["foothold"])
 
     def __call__(
         self,
@@ -207,9 +183,9 @@ class ParkourRewards:
                 self._sole_center,
             )
         if self._sole_points is not None:
-            assert self._height_query is not None
-            terms["foothold"] = foothold(
-                pos_w[..., self._feet, :], feet_quat, contact, self._sole_points, self._height_query
+            assert self._height_map is not None
+            terms["foothold"] = foothold_penalty(
+                pos_w[..., self._feet, :], feet_quat, contact, self._sole_points, self._height_map
             )
 
         weighted = {name: self.dt * weight * terms[name] for name, weight in self._weights.items()}

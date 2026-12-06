@@ -10,13 +10,14 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then crea
 environment uses the Newton backend and does not install Isaac Sim:
 
 ```bash
-./z_parkour.sh -i        # Git LFS 初始化 + 拉取资产 + 创建 .venv + 按 uv.lock 安装 + 环境校验
+./z_parkour.sh -i        # 安装并校验环境，转换 G1-23 walk 专家动作
 ./z_parkour.sh -l        # 列出已注册任务
 ```
 
 The script installs uv when it is missing, pulls the Git LFS assets, creates `.venv`, and runs
-`uv sync --locked`. Pass extra Isaac Lab extras through to `uv sync`, for example
-`./z_parkour.sh -i --extra isaacsim`.
+`uv sync --locked`. After validating the environment, it converts the G1-23 walk clips to 50 FPS NPZ files in
+`src/z_parkour/tasks/parkour/config/g1_23/motions/`. Existing NPZ files are reused.
+Pass optional Isaac Lab extras to `uv sync` with commands like `./z_parkour.sh -i --extra isaacsim`.
 
 This project depends on the published Isaac Lab 3.0.0 wheel; no local Isaac Lab checkout is required.
 

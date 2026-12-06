@@ -11,6 +11,7 @@ from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
 from world_model.kinematics import ForwardKinematics
 from z_parkour.tasks.parkour.terrains.heightmap import hole_scan_offsets, nearby_terrain_clearance
+from z_parkour.tasks.parkour.utils.foot_support import sole_center_and_offsets, sole_samples, unsupported_sole_fraction
 
 
 class ContactGeometry(NamedTuple):
@@ -48,9 +49,8 @@ class TerrainContact(nn.Module):
         self.nearest_height_query = nearest_height_query or height_query
 
         sole_points = sole_points_local.to(fk.consts)
-        center = (sole_points.amin(dim=0) + sole_points.amax(dim=0)) / 2
-        sole_xy = sole_points[:, :2] - center[:2]
-        sole_offsets = F.pad(sole_xy, (0, 1))
+        center, sole_offsets = sole_center_and_offsets(sole_points)
+        sole_xy = sole_offsets[:, :2]
         base_xy = torch.cartesian_prod(
             torch.linspace(-0.3, 0.9, 7, device=center.device, dtype=center.dtype),
             torch.linspace(-0.4, 0.4, 5, device=center.device, dtype=center.dtype),
@@ -75,23 +75,20 @@ class TerrainContact(nn.Module):
         foot_pos, foot_quat = foot_pos[..., self._feet, :], foot_quat[..., self._feet, :]
         sole_offset_w = quat_apply(foot_quat, self.sole_center)
         sole_pos = foot_pos + sole_offset_w
-        sole_samples = self._sole_samples(sole_pos, foot_quat)
-        sole_height, sole_valid = self.height_query(sole_samples[..., :2])
+        samples = sole_samples(sole_pos, foot_quat, self.sole_offsets)
+        sole_height, sole_valid = self.height_query(samples[..., :2])
         features = self._terrain_features(root_pos, yaw_quat(root_quat), sole_pos, sole_height, sole_valid)
 
         # Average force can include a touchdown later in the control interval.
         sole_vel = foot_vel[..., self._feet, :] + foot_angular[..., self._feet, :].cross(sole_offset_w, dim=-1)
         displacement = dt * sole_vel
-        projected_xy = sole_samples[..., :2] + displacement[..., None, :2]
+        projected_xy = samples[..., :2] + displacement[..., None, :2]
         projected_height, projected_valid = self.height_query(projected_xy)
         current_gate = self._force_gate(sole_pos[..., 2], sole_height, sole_valid)
         projected_gate = self._force_gate(sole_pos[..., 2] + displacement[..., 2], projected_height, projected_valid)
         force_gate = torch.maximum(current_gate, projected_gate)
         jacobian = self.fk.spatial_jacobian(root_quat, joint_pos)[..., self._feet, :, :]
         return ContactGeometry(features, force_gate, foot_quat, sole_offset_w, jacobian)
-
-    def _sole_samples(self, sole_pos: torch.Tensor, foot_quat: torch.Tensor) -> torch.Tensor:
-        return sole_pos.unsqueeze(-2) + quat_apply(yaw_quat(foot_quat).unsqueeze(-2), self.sole_offsets)
 
     def _root_scan(
         self, root_pos: torch.Tensor, heading: torch.Tensor, offsets: torch.Tensor
@@ -138,7 +135,7 @@ class TerrainContact(nn.Module):
         pos, quat, _, _ = self.fk.from_state(state)
         foot_quat = quat[..., self._feet, :]
         sole_pos = pos[..., self._feet, :] + quat_apply(foot_quat, self.sole_center)
-        points = self._sole_samples(sole_pos, foot_quat)
+        points = sole_samples(sole_pos, foot_quat, self.sole_offsets)
         sole_height, sole_valid = self.height_query(points[..., :2])
         terrain = self._terrain_features(root_pos, heading, sole_pos, sole_height, sole_valid)
         feet = quat_apply_inverse(heading.unsqueeze(-2), sole_pos - root_pos.unsqueeze(-2)).flatten(-2)
@@ -160,11 +157,10 @@ class TerrainContact(nn.Module):
         pos, quat, _, _ = self.fk.from_state(state)
         foot_quat = quat[..., self._feet, :]
         sole_pos = pos[..., self._feet, :] + quat_apply(foot_quat, self.sole_center)
-        center_height, center_valid = self.nearest_height_query(sole_pos[..., :2])
-        samples = self._sole_samples(sole_pos, foot_quat)
-        height, valid = self.nearest_height_query(samples[..., :2])
-        unsupported = torch.sigmoid(((height - center_height.unsqueeze(-1)).abs() - 0.03) / 0.01)
-        return torch.where(valid & center_valid.unsqueeze(-1), unsupported, 1.0).mean(dim=-1)
+        samples = sole_samples(sole_pos, foot_quat, self.sole_offsets)
+        return unsupported_sole_fraction(
+            samples[..., :2], sole_pos[..., :2], self.height_query, self.nearest_height_query
+        )
 
     def forward(
         self,
@@ -173,11 +169,10 @@ class TerrainContact(nn.Module):
         contact: torch.Tensor,
         friction: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return contact logits, world forces in newtons, and scaled generalized forces."""
-        # BCE predicts step-end contact. Average force is gated independently
-        # because a foot can exert force and lift off within the same step.
-        contact_logits = contact[..., 0]
-        normal_force = 100.0 * geometry.force_gate * F.softplus(contact[..., 1])
+        """Return load logits, world forces in newtons, and scaled generalized forces."""
+        load_probability = geometry.force_gate * contact[..., 0].sigmoid()
+        normal_force = 100.0 * load_probability * F.softplus(contact[..., 1])
+        contact_logits = torch.logit(load_probability, eps=1e-5)
 
         # The terrain is a height field with an upward normal, as in TGI.
         tangent = quat_apply(yaw_quat(root_quat).unsqueeze(-2), F.pad(contact[..., 2:4], (0, 1)))

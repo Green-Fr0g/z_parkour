@@ -11,15 +11,84 @@ from isaaclab.managers import TerminationManager
 
 from world_model.envs import ParkourImaginationEnv
 from world_model.kinematics import ForwardKinematics, RobotModel
-from world_model.modules import DepthAutoencoder, VisionDynamics
+from world_model.modules import DepthAutoencoder, DynamicsOutput, VisionDynamics
+from world_model.utils.rewards import ParkourRewards
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
+from z_parkour.tasks.parkour.mdp.rewards import foothold
 from z_parkour.tasks.parkour.parkour_env_cfg import TerminationsCfg
 from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
+from z_parkour.tasks.parkour.utils.foot_support import unsupported_sole_fraction
 
 
 class Scene(dict):
     pass
+
+
+def test_simulated_and_imagined_foothold_rewards_share_tgi_support():
+    heights = torch.zeros(41, 41)
+    heights[10:20] = -0.5
+    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-1.0, -1.0), 0.05)
+    positions = torch.tensor([[[0.02, 0.0, 0.0], [0.6, 0.0, 0.0]]], requires_grad=True)
+    rotations = torch.tensor([[[0.0, 0.0, 0.0, 1.0]]]).expand(1, 2, 4)
+    forces = torch.tensor([[[0.0, 0.0, 100.0], [0.0, 0.0, 0.0]]])
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_link_pos_w=SimpleNamespace(torch=positions.detach()),
+            body_link_quat_w=SimpleNamespace(torch=rotations),
+        )
+    )
+    scene = Scene(robot=robot)
+    scene.terrain = SimpleNamespace(get_height_map=lambda: height_map)
+    scene.sensors = {"contact": SimpleNamespace(data=SimpleNamespace(net_forces_w=SimpleNamespace(torch=forces)))}
+    env = SimpleNamespace(scene=scene)
+    foot_cfg = SimpleNamespace(name="robot", body_ids=[0, 1])
+    sensor_cfg = SimpleNamespace(name="contact", body_ids=[0, 1])
+    sole = {
+        "sole_local_x_start": -0.1,
+        "sole_local_x_spacing": 0.05,
+        "sole_local_y_start": -0.04,
+        "sole_local_y_spacing": 0.04,
+        "sole_local_z": -0.037,
+    }
+    measured = foothold(env, foot_cfg, sensor_cfg, **sole)
+
+    # Two of the five sample columns straddle the lower side of the edge.
+    xy = torch.cartesian_prod(torch.tensor([-0.08, -0.03, 0.02, 0.07, 0.12]), torch.tensor([-0.04, 0.0, 0.04]))
+    expected_geometry = (2 + 3 * torch.tensor(-3.0).sigmoid()) / 5
+    geometry = unsupported_sole_fraction(xy, positions.detach()[0, 0, :2], height_map.query, height_map.query_nearest)
+    torch.testing.assert_close(geometry, expected_geometry)
+    torch.testing.assert_close(measured, (expected_geometry + 1 - height_map.query_support(xy).mean()).unsqueeze(0))
+    torch.testing.assert_close(height_map.query_support(positions.detach()[0, 1, :2]), torch.tensor(1.0))
+
+    rewards = ParkourRewards(
+        {"foothold": -3.0},
+        {"foothold": sole},
+        torch.tensor([[-1.0, 1.0]]),
+        dt=0.02,
+        body_names=("left", "right"),
+        root_name="left",
+        anchor_name="left",
+        foot_names=("left", "right"),
+        height_map=height_map,
+    )
+    state = torch.zeros(1, 15)
+    state[:, 6] = 1
+    zero_action = torch.zeros(1, 1)
+    velocity = torch.zeros_like(positions)
+    predicted, _ = rewards(
+        state,
+        DynamicsOutput(state, torch.tensor([[0.0, -torch.inf]]), forces),
+        bodies=(positions, rotations, velocity, velocity),
+        command=torch.zeros(1, 3),
+        action=zero_action,
+        pre_action=zero_action,
+        standing_requested=torch.zeros(1, dtype=torch.bool),
+    )
+    torch.testing.assert_close(predicted, measured * (-3.0 * 0.02 * 0.5))
+    gradient = torch.autograd.grad(predicted.sum(), positions)[0]
+    assert gradient.isfinite().all() and gradient[0, 0, 0] > 0
+    assert gradient[0, 1].count_nonzero() == 0
 
 
 def test_gap_termination_in_task_manager():

@@ -75,6 +75,10 @@ class ParkourRunner:
         dynamics = self.reader.build_dynamics(latent_dim=depth.latent_dim, hidden_dims=model.hidden_dims)
         assert isinstance(dynamics, VisionDynamics)
         reference = dynamics.action_scale
+        replay_device = torch.device(cfg.replay_device)
+        if replay_device.type == "cuda" and replay_device.index is None and reference.is_cuda:
+            replay_device = reference.device
+        self.replay_device = replay_device
         self._proprio_noise_bounds = proprio_noise_bounds(cfg.proprio_noise, reference)
         self.actor, self.depth_model = build_vision_policy(cfg, task)
         self.depth_learner = DepthLearner(
@@ -162,7 +166,7 @@ class ParkourRunner:
         self.amp_replay = AMPReplayBuffer(
             self.amp_features.observation_dim,
             amp.replay_capacity,
-            cfg.replay_device,
+            self.replay_device,
             num_frames=amp.num_frames,
             frame_stride=amp.frame_stride,
         )
@@ -233,7 +237,7 @@ class ParkourRunner:
         )
         if self.replay_buffer is None:
             self.replay_buffer = ReplayBuffer(
-                transition.schema(), self.cfg.replay_capacity, action.shape[0], self.cfg.replay_device
+                transition.schema(), self.cfg.replay_capacity, action.shape[0], self.replay_device
             )
         self.replay_buffer.insert(transition)
         if self.amp_replay is not None:
@@ -317,7 +321,7 @@ class ParkourRunner:
         warmup = min(max(cfg.warmup_steps, model.horizon + 1), cfg.replay_capacity)
         filled = 0 if self.replay_buffer is None else self.replay_buffer.num_transitions
         end_iteration = self.iteration + cfg.max_iterations
-        updates_per_iteration = cfg.replay_ratio * cfg.num_steps_per_env * num_envs / (model.batch_size * model.horizon)
+        updates_per_iteration = cfg.replay_ratio * num_envs * cfg.num_steps_per_env / (model.batch_size * model.horizon)
         with SummaryWriter(str(log_dir), flush_secs=10) as writer:
             logger = TrainingLogger(writer, log_dir.name, num_envs, device)
             if filled < warmup:
@@ -362,7 +366,7 @@ class ParkourRunner:
             return False
         logger.times["world_model"] += self._elapsed(start)
         self.model_updates += 1
-        if self.discriminator_learner is not None:
+        if self.amp_replay is not None and self.amp_replay.size:
             start = perf_counter()
             metrics = self.update_discriminator()
             logger.process_update("amp", {name.removeprefix("amp_"): value for name, value in metrics.items()})

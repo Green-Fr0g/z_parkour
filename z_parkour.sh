@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # z_parkour 统一入口脚本。
-# -i/--install: 检查工具链、初始化 Git LFS、拉取资产、创建 .venv 并按 uv.lock 安装依赖
+# -i/--install: 拉取资产、安装并校验环境、转换 G1-23 的 walk 动作
 # -l/--list:    列出已注册任务
 
 set -euo pipefail
@@ -144,6 +144,17 @@ if missing:
 PY
 }
 
+convert_g1_23_walk() {
+    info "转换 G1-23 walk 专家动作（50 FPS）。"
+    uv run --no-sync python scripts/motion/config_csv_to_npz.py \
+        --config src/z_parkour/assets/data/motions/config/g1_23_amp_walk.yaml \
+        --output_dir src/z_parkour/tasks/parkour/config/g1_23/motions \
+        --output_fps 50 \
+        --physics newton_mjwarp \
+        --device cpu \
+        --headless
+}
+
 install_project() {
     ensure_uv
     ensure_git_lfs
@@ -151,6 +162,7 @@ install_project() {
     create_venv
     sync_dependencies "$@"
     verify_environment
+    convert_g1_23_walk
     info "z_parkour 安装完成。"
 }
 
@@ -172,7 +184,7 @@ case "${1:-}" in
     -h|--help|"")
         cat <<'EOF'
 用法：
-  ./z_parkour.sh -i                初始化 Git LFS、拉取资产、创建环境并安装依赖，最后做环境校验
+  ./z_parkour.sh -i                拉取资产、安装并校验环境，最后转换 G1-23 walk 动作
   ./z_parkour.sh -l                列出已注册训练任务
 
 示例：

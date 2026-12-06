@@ -255,6 +255,7 @@ def test_runner_aligns_contacts_and_previous_flags_with_input_observation(monkey
         env,
         ParkourRunnerCfg(
             replay_capacity=3,
+            replay_device="cpu",
             depth=ParkourDepthCfg(history_length=3, history_stride=2, latent_dim=4, consistency_weight=0.2),
             world_model=ParkourWorldModelCfg(hidden_dims=(8,), horizon=2, contact_weight=0.25),
             policy=ParkourPolicyCfg(hidden_dims=(8,), gamma=0.95),

@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 import torch
 import warp as wp
+from torch.nn import functional as F
 
 from isaaclab.utils.math import quat_apply, yaw_quat
 
@@ -58,6 +59,7 @@ class TerrainHeightMap:
         self.resolution = resolution
         self._origin = heights.new_tensor(origin_xy)
         self._hole_offsets = hole_scan_offsets(heights)
+        self._support: torch.Tensor | None = None
 
     def hole_clearance(self, root_pos: torch.Tensor, root_quat: torch.Tensor) -> torch.Tensor:
         """Return root clearance above the terrain around the robot."""
@@ -84,19 +86,8 @@ class TerrainHeightMap:
 
     def query(self, xy_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Bilinear height and validity for world XY points."""
-        xy = (xy_w - self._origin) / self.resolution
-        nx, ny = self.heights.shape
-        x, y = xy.unbind(dim=-1)
-        inside = (x >= 0) & (x <= nx - 1) & (y >= 0) & (y <= ny - 1)
-        x, y = x.clamp(0, nx - 1), y.clamp(0, ny - 1)
-        i = x.floor().long().clamp(max=nx - 2)
-        j = y.floor().long().clamp(max=ny - 2)
-        u, v = x - i, y - j
-        height = torch.lerp(
-            torch.lerp(self.heights[i, j], self.heights[i + 1, j], u),
-            torch.lerp(self.heights[i, j + 1], self.heights[i + 1, j + 1], u),
-            v,
-        )
+        i, j, u, v, inside = self._bilinear_coordinates(xy_w)
+        height = self._interpolate(self.heights, i, j, u, v)
         valid = (
             inside
             & (self.valid[i, j] | ((1 - u) * (1 - v) == 0))
@@ -106,6 +97,24 @@ class TerrainHeightMap:
         )
         return height, valid
 
+    def _bilinear_coordinates(self, xy_w: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        xy = (xy_w - self._origin) / self.resolution
+        nx, ny = self.heights.shape
+        x, y = xy.unbind(dim=-1)
+        inside = (x >= 0) & (x <= nx - 1) & (y >= 0) & (y <= ny - 1)
+        x, y = x.clamp(0, nx - 1), y.clamp(0, ny - 1)
+        i = x.floor().long().clamp(max=nx - 2)
+        j = y.floor().long().clamp(max=ny - 2)
+        return i, j, x - i, y - j, inside
+
+    @staticmethod
+    def _interpolate(grid: torch.Tensor, i: torch.Tensor, j: torch.Tensor, u: torch.Tensor, v: torch.Tensor):
+        return torch.lerp(
+            torch.lerp(grid[i, j], grid[i + 1, j], u),
+            torch.lerp(grid[i, j + 1], grid[i + 1, j + 1], u),
+            v,
+        )
+
     def query_nearest(self, xy_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Return height and validity at the nearest grid cell without blending terrain edges."""
         x, y = ((xy_w - self._origin) / self.resolution).unbind(dim=-1)
@@ -114,3 +123,27 @@ class TerrainHeightMap:
         i = x.round().long().clamp(0, nx - 1)
         j = y.round().long().clamp(0, ny - 1)
         return self.heights[i, j], inside & self.valid[i, j]
+
+    @torch.no_grad()
+    def _build_support_field(self) -> torch.Tensor:
+        """Blur the TGI support mask so gradients point toward stable ground."""
+        heights = self.heights.cpu()[None, None]
+        valid = self.valid.cpu()[None, None]
+        window = max(3, int(round(0.5 / self.resolution)) | 1)
+        local_top = F.max_pool2d(heights.masked_fill(~valid, -torch.inf), window, stride=1, padding=window // 2)
+        solid = (valid & (heights > local_top - 0.25)).to(heights.dtype)
+        sigma = 0.05
+        radius = max(1, int(round(3 * sigma / self.resolution)))
+        distance = torch.arange(-radius, radius + 1, dtype=heights.dtype) * self.resolution
+        kernel = torch.exp(-0.5 * (distance / sigma).square())
+        kernel = kernel / kernel.sum()
+        support = F.conv2d(F.pad(solid, (0, 0, radius, radius), mode="replicate"), kernel.view(1, 1, -1, 1))
+        support = F.conv2d(F.pad(support, (radius, radius, 0, 0), mode="replicate"), kernel.view(1, 1, 1, -1))
+        return support[0, 0].clamp_(0.0, 1.0).to(self.heights.device)
+
+    def query_support(self, xy_w: torch.Tensor) -> torch.Tensor:
+        """Query the cached smooth support field with bilinear XY gradients."""
+        if self._support is None:
+            self._support = self._build_support_field()
+        i, j, u, v, inside = self._bilinear_coordinates(xy_w)
+        return torch.where(inside, self._interpolate(self._support, i, j, u, v), 0.0)

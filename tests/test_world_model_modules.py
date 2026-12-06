@@ -154,17 +154,21 @@ def test_terrain_contact_corrects_velocity_from_the_sole_wrench():
     context[:, 0] = 0.75
     result = model(state, action, context)
     force = result.foot_contact_force[0, 0, 2]
-    assert force > 0
+    load_probability = result.foot_contact_logits.sigmoid()
+    expected_load = torch.tensor(4.0).sigmoid() * torch.tensor(1.0).sigmoid()
+    torch.testing.assert_close(load_probability[[0, 2], 0], expected_load.expand(2))
+    torch.testing.assert_close(load_probability[1, 0], torch.tensor(1e-5))
+    torch.testing.assert_close(force, 100.0 * expected_load * math.log(2.0))
     assert result.foot_contact_force[1].abs().amax() < 1e-5
     torch.testing.assert_close(result.foot_contact_force[2, 0, 2], force)
-    torch.testing.assert_close(result.foot_contact_logits, torch.ones(3, 1))
     torch.testing.assert_close(result.next_state[0, 10], force / 350.0)
     torch.testing.assert_close(result.next_state[0, 12], -0.3 * force / 100.0)
     torch.testing.assert_close(result.next_state[0, 14], -0.1 * force / 50.0)
     contact_loss = nn.functional.binary_cross_entropy_with_logits(
-        result.foot_contact_logits[1], torch.ones_like(result.foot_contact_logits[1])
+        result.foot_contact_logits[0], torch.ones_like(result.foot_contact_logits[0])
     )
     assert torch.autograd.grad(contact_loss, model.network[-1].bias, retain_graph=True)[0][7] < 0
+    assert torch.autograd.grad(force, model.network[-1].bias, retain_graph=True)[0][7] > 0
 
     successor = model(result.next_state, action, context)
     learner = WorldModelLearner(model)

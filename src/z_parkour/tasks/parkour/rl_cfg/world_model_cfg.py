@@ -11,7 +11,7 @@ class ParkourWorldModelCfg:
 
     hidden_dims: tuple[int, ...] = (2048, 2048, 2048)
     horizon: int = 8
-    batch_size: int = 256
+    batch_size: int = 2048
     learning_rate: float = 2e-4
     max_grad_norm: float = 1.0
     nominal_root_position_error: float = 0.01
@@ -35,7 +35,7 @@ class ParkourPolicyCfg:
     num_experts: int = 3
     critic_hidden_dims: tuple[int, ...] | None = None
     horizon: int = 32
-    batch_size: int = 256
+    batch_size: int = 4096
     learning_rate: float = 2e-4
     critic_learning_rate: float = 2e-4
     gamma: float | None = None  # Default is 1.0 for BPTT and 0.99 with a critic.
@@ -51,7 +51,7 @@ class ParkourPolicyCfg:
 class ParkourDepthCfg:
     """Causal camera history and depth autoencoder training."""
 
-    history_length: int = 8
+    history_length: int = 5
     history_stride: int = 5  # Control steps between frames.
     latent_dim: int = 128
     learning_rate: float = 2e-4
@@ -63,11 +63,12 @@ class ParkourDiscriminatorCfg:
     """AMP replay, classifier optimization, and style reward."""
 
     enabled: bool = True
-    replay_capacity: int = 100_000
+    replay_capacity: int = 200_000
     hidden_dims: tuple[int, ...] = (1024, 512, 256)
     num_frames: int = 2
     frame_stride: int = 1
-    batch_size: int = 256
+    # Match AMP-PPO's five samples per collected transition with four updates per step at 4096 envs.
+    batch_size: int = 5120
     num_batches: int = 1
     learning_rate: float = 1e-3
     gradient_penalty: float = 10.0
@@ -87,12 +88,12 @@ class ParkourRunnerCfg:
     max_iterations: int = 40_000
     num_steps_per_env: int = 1
     warmup_steps: int = 16
-    replay_ratio: float = 1.0
+    replay_ratio: float = 16.0
     world_model_only_updates: int = 300
     log_interval: int = 10
     save_interval: int = 1_000
-    replay_capacity: int = 128
-    replay_device: str = "cpu"
+    replay_capacity: int = 500
+    replay_device: str = "cuda"
     history_length: int = 3
     action_noise: float = 0.1
     proprio_noise: dict[str, float] = {

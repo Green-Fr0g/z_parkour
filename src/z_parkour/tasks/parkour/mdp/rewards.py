@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
-import warp as wp
 
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
-from ..utils.foot_support import _sole_support
+from ..utils.foot_support import foothold_penalty, sole_sample_grid
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -24,31 +23,15 @@ def foothold(
     sole_local_y_spacing: float,
     sole_local_z: float,
 ) -> torch.Tensor:
-    """Sum the unsupported share of each contacting sole. Sample coordinates are in foot-link meters."""
+    """Score the measured stance with TGI's terrain support penalty."""
     data = env.scene[foot_cfg.name].data
-    pos = data.body_link_pos_w.torch[:, foot_cfg.body_ids].contiguous()
-    rot = data.body_link_quat_w.torch[:, foot_cfg.body_ids].contiguous()
+    pos = data.body_link_pos_w.torch[:, foot_cfg.body_ids]
+    rot = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
     forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
-    in_contact = forces.norm(dim=-1) > 1.0
-    support = pos.new_empty((*pos.shape[:2], 15))
-    wp.launch(
-        _sole_support,
-        dim=support.shape,
-        inputs=[
-            env.scene.terrain.support_mesh.id,
-            wp.from_torch(pos, wp.vec3),
-            wp.from_torch(rot, wp.quat),
-            sole_local_x_start,
-            sole_local_x_spacing,
-            sole_local_y_start,
-            sole_local_y_spacing,
-            sole_local_z,
-        ],
-        outputs=[wp.from_torch(support)],
-        device=env.device,
-        stream=wp.stream_from_torch(pos.device) if pos.is_cuda else None,
+    sole_points = sole_sample_grid(
+        pos, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
     )
-    return ((1.0 - support.mean(dim=-1)) * in_contact).sum(dim=-1)
+    return foothold_penalty(pos, rot, forces.norm(dim=-1) > 1.0, sole_points, env.scene.terrain.get_height_map())
 
 
 def foot_slip(

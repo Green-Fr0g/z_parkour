@@ -369,7 +369,7 @@ class TerminationsCfg:
         func=mdp.bad_orientation,
         time_out=False,
         params={
-            "limit_angle": math.radians(70.0),
+            "limit_angle": math.radians(40.0),
         },
     )
     fallen_into_gap = DoneTerm(

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from z_parkour.tasks.parkour.utils.foot_support import sole_sample_grid
+
 if TYPE_CHECKING:
     from world_model.kinematics import ForwardKinematics, RobotModel
     from world_model.modules import Dynamics, VisionDynamics
@@ -62,11 +64,7 @@ class ParkourTaskReader:
         terrain_contact = None
         if use_terrain_contact:
             fk = ForwardKinematics(self.load_robot_model(feet), dtype=action_scale.dtype, device=action_scale.device)
-            sole = self._task.reward_manager.get_term_cfg("foothold").params
-            x = sole["sole_local_x_start"] + sole["sole_local_x_spacing"] * torch.arange(5, device=action_scale.device)
-            y = sole["sole_local_y_start"] + sole["sole_local_y_spacing"] * torch.arange(3, device=action_scale.device)
-            xy = torch.cartesian_prod(x, y)
-            sole_points = torch.cat((xy, torch.full_like(xy[:, :1], sole["sole_local_z"])), dim=-1)
+            sole_points = sole_sample_grid(action_scale, **self.reward_params()["foothold"])
             height_map = self.height_map()
             terrain_contact = TerrainContact(
                 fk, feet, height_map.query, sole_points, nearest_height_query=height_map.query_nearest
@@ -222,7 +220,7 @@ class ParkourTaskReader:
             root_name=cfg.root_link_name,
             anchor_name=cfg.anchor_link_name,
             foot_names=cfg.foot_links,
-            height_query=self.height_map().query if weights.get("foothold", 0.0) != 0 else None,
+            height_map=self.height_map() if weights.get("foothold", 0.0) != 0 else None,
         )
 
     def _action_parameter(self, value: float | torch.Tensor) -> torch.Tensor:
