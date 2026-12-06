@@ -92,11 +92,21 @@ def test_simulated_and_imagined_foothold_rewards_share_tgi_support():
 
 
 def test_gap_termination_in_task_manager():
-    heights = torch.zeros(9, 9)
-    heights[3:6] = -1.0
-    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-0.4, -0.4), 0.1)
-    positions = torch.tensor([[0.0, 0.0, 0.75], [0.0, 0.0, 0.1], [0.0, 0.0, 0.3], [2.0, 0.0, 0.1]])
+    heights = torch.zeros(101, 101)
+    heights[42:59] = -0.5
+    height_map = TerrainHeightMap(
+        heights,
+        torch.ones_like(heights, dtype=torch.bool),
+        (-2.0, -2.0),
+        0.04,
+        gap_tiles=((-2.0, 2.0, -2.0, 0.8, 0.0),),
+    )
+    positions = torch.tensor([[0.0, 0.0, 0.75], [0.0, 0.0, 0.25], [0.0, 0.0, 0.3], [3.0, 0.0, 0.1], [0.0, 1.4, 0.25]])
     quaternions = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(len(positions), 1)
+    # The wide floor remains visible to dynamics, but only the marked region is excluded from support.
+    torch.testing.assert_close(height_map.query(positions[:1, :2])[0], torch.tensor([-0.5]))
+    support = height_map.query_support(positions[[0, 4], :2])
+    assert support[0] < 1e-6 and support[1] > 0.9
     robot = SimpleNamespace(
         data=SimpleNamespace(
             root_link_pos_w=SimpleNamespace(torch=positions),
@@ -110,8 +120,8 @@ def test_gap_termination_in_task_manager():
     )
     config = TerminationsCfg().fallen_into_gap
     manager = TerminationManager({"fallen_into_gap": config}, env)
-    assert manager.compute().tolist() == [False, True, False, False]
-    assert manager.terminated.tolist() == [False, True, False, False]
+    assert manager.compute().tolist() == [False, True, False, False, False]
+    assert manager.terminated.tolist() == [False, True, False, False, False]
     assert not manager.time_outs.any()
 
     manager.get_term_cfg("fallen_into_gap").params["min_hole_clearance"] = 0.0

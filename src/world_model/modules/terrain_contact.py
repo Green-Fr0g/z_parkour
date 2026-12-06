@@ -35,6 +35,7 @@ class TerrainContact(nn.Module):
         sole_points_local: torch.Tensor,
         *,
         nearest_height_query: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]] | None = None,
+        hole_clearance: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] | None = None,
     ) -> None:
         super().__init__()
         if not foot_names or len(set(foot_names)) != len(foot_names):
@@ -47,6 +48,7 @@ class TerrainContact(nn.Module):
         self._feet = tuple(fk.body_names.index(name) for name in foot_names)
         self.height_query = height_query
         self.nearest_height_query = nearest_height_query or height_query
+        self.hole_clearance = hole_clearance
 
         sole_points = sole_points_local.to(fk.consts)
         center, sole_offsets = sole_center_and_offsets(sole_points)
@@ -119,10 +121,10 @@ class TerrainContact(nn.Module):
         """Return root height above the surface directly below and above the highest nearby surface."""
         root_pos, root_quat = state[..., :3], state[..., 3:7]
         height, valid = self.height_query(root_pos[..., :2])
-        return (
-            torch.where(valid, root_pos[..., 2] - height, torch.inf),
-            nearby_terrain_clearance(root_pos, root_quat, self.hole_offsets, self.height_query),
-        )
+        root_clearance = torch.where(valid, root_pos[..., 2] - height, torch.inf)
+        if self.hole_clearance is not None:
+            return root_clearance, self.hole_clearance(root_pos, root_quat)
+        return root_clearance, nearby_terrain_clearance(root_pos, root_quat, self.hole_offsets, self.height_query)
 
     @property
     def critic_feature_dim(self) -> int:

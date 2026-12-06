@@ -1,7 +1,7 @@
 """Shared terrain height map with world-coordinate queries."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import torch
 import warp as wp
@@ -52,7 +52,15 @@ def _rasterize(
 class TerrainHeightMap:
     """A shared array of elevations [m] indexed by world X and Y."""
 
-    def __init__(self, heights: torch.Tensor, valid: torch.Tensor, origin_xy: tuple[float, float], resolution: float):
+    def __init__(
+        self,
+        heights: torch.Tensor,
+        valid: torch.Tensor,
+        origin_xy: tuple[float, float],
+        resolution: float,
+        *,
+        gap_tiles: Sequence[tuple[float, float, float, float, float]] = (),
+    ):
         self.heights = heights
         self.valid = valid
         self.origin_xy = origin_xy
@@ -60,13 +68,42 @@ class TerrainHeightMap:
         self._origin = heights.new_tensor(origin_xy)
         self._hole_offsets = hole_scan_offsets(heights)
         self._support: torch.Tensor | None = None
+        self._gap_floor: torch.Tensor | None = None
+        self._hole_heights = heights
+        if gap_tiles:
+            self._mark_gap_floors(gap_tiles)
+
+    def _mark_gap_floors(self, tiles: Sequence[tuple[float, float, float, float, float]]) -> None:
+        """Mark surfaces over 10 cm below a square-gap tile's rim, as in TGI."""
+        self._gap_floor = torch.zeros_like(self.valid)
+        self._hole_heights = self.heights.clone()
+        for x_min, x_max, y_min, y_max, rim_z in tiles:
+            # The raster covers the world-space terrain, including the border outside the tiles.
+            x0 = max(0, math.ceil((x_min - self.origin_xy[0]) / self.resolution - 1e-6))
+            y0 = max(0, math.ceil((y_min - self.origin_xy[1]) / self.resolution - 1e-6))
+            x1 = max(0, math.ceil((x_max - self.origin_xy[0]) / self.resolution - 1e-6))
+            y1 = max(0, math.ceil((y_max - self.origin_xy[1]) / self.resolution - 1e-6))
+            region = (slice(x0, x1), slice(y0, y1))
+            height = self.heights[region]
+            floor = self.valid[region] & (height < rim_z - 0.10)
+            self._gap_floor[region] = floor
+            self._hole_heights[region] = torch.where(floor, rim_z, height)
 
     def hole_clearance(self, root_pos: torch.Tensor, root_quat: torch.Tensor) -> torch.Tensor:
-        """Return root clearance above the terrain around the robot."""
-        return nearby_terrain_clearance(root_pos, root_quat, self._hole_offsets, self.query)
+        """Return clearance above nearby terrain, using the rim height over a gap floor."""
+        return nearby_terrain_clearance(
+            root_pos, root_quat, self._hole_offsets, lambda xy: self._query(self._hole_heights, xy)
+        )
 
     @classmethod
-    def from_mesh(cls, mesh: wp.Mesh, bounds: tuple, resolution: float = 0.04) -> "TerrainHeightMap":
+    def from_mesh(
+        cls,
+        mesh: wp.Mesh,
+        bounds: tuple,
+        resolution: float = 0.04,
+        *,
+        gap_tiles: Sequence[tuple[float, float, float, float, float]] = (),
+    ) -> "TerrainHeightMap":
         """Trace downward through the supplied terrain bounds once."""
         if not math.isfinite(resolution) or resolution <= 0.0:
             raise ValueError("Height map resolution must be finite and positive.")
@@ -82,12 +119,15 @@ class TerrainHeightMap:
             device=mesh.device,
         )
         wp.synchronize_device(mesh.device)
-        return cls(wp.to_torch(heights), wp.to_torch(hits), (lo[0], lo[1]), resolution)
+        return cls(wp.to_torch(heights), wp.to_torch(hits), (lo[0], lo[1]), resolution, gap_tiles=gap_tiles)
 
     def query(self, xy_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Bilinear height and validity for world XY points."""
+        return self._query(self.heights, xy_w)
+
+    def _query(self, grid: torch.Tensor, xy_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         i, j, u, v, inside = self._bilinear_coordinates(xy_w)
-        height = self._interpolate(self.heights, i, j, u, v)
+        height = self._interpolate(grid, i, j, u, v)
         valid = (
             inside
             & (self.valid[i, j] | ((1 - u) * (1 - v) == 0))
@@ -131,7 +171,10 @@ class TerrainHeightMap:
         valid = self.valid.cpu()[None, None]
         window = max(3, int(round(0.5 / self.resolution)) | 1)
         local_top = F.max_pool2d(heights.masked_fill(~valid, -torch.inf), window, stride=1, padding=window // 2)
-        solid = (valid & (heights > local_top - 0.25)).to(heights.dtype)
+        solid = valid & (heights > local_top - 0.25)
+        if self._gap_floor is not None:
+            solid &= ~self._gap_floor.cpu()[None, None]
+        solid = solid.to(heights.dtype)
         sigma = 0.05
         radius = max(1, int(round(3 * sigma / self.resolution)))
         distance = torch.arange(-radius, radius + 1, dtype=heights.dtype) * self.resolution

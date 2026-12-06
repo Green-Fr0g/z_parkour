@@ -67,7 +67,12 @@ class ParkourTaskReader:
             sole_points = sole_sample_grid(action_scale, **self.reward_params()["foothold"])
             height_map = self.height_map()
             terrain_contact = TerrainContact(
-                fk, feet, height_map.query, sole_points, nearest_height_query=height_map.query_nearest
+                fk,
+                feet,
+                height_map.query,
+                sole_points,
+                nearest_height_query=height_map.query_nearest,
+                hole_clearance=height_map.hole_clearance,
             )
 
         args = (action_scale, action_offset, self._task.step_dt, self._task.cfg.decimation)

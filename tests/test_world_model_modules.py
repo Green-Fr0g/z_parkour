@@ -179,16 +179,29 @@ def test_terrain_contact_corrects_velocity_from_the_sole_wrench():
 
 
 def test_imagined_gap_termination_uses_nearby_terrain_above_the_gap_floor():
-    heights = torch.zeros(9, 9)
-    heights[3:6] = -1.0
-    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-0.4, -0.4), 0.1)
-    edge = torch.tensor([[0.14, 0.0]])
-    assert -1.0 < height_map.query(edge)[0].item() < 0.0
-    assert height_map.query_nearest(edge)[0].item() == -1.0
+    heights = torch.zeros(101, 101)
+    heights[42:59] = -0.5
+    height_map = TerrainHeightMap(
+        heights,
+        torch.ones_like(heights, dtype=torch.bool),
+        (-2.0, -2.0),
+        0.04,
+        gap_tiles=((-2.0, 2.0, -2.0, 2.0, 0.0),),
+    )
+    edge = torch.tensor([[0.33, 0.0]])
+    assert -0.5 < height_map.query(edge)[0].item() < 0.0
+    assert height_map.query_nearest(edge)[0].item() == -0.5
 
     fk = ForwardKinematics(RobotModel("root", {}, ("joint",), ("root",)))
     sole = torch.tensor([[-0.05, 0.0, 0.0], [0.05, 0.0, 0.0]])
-    terrain = TerrainContact(fk, ("root",), height_map.query, sole, nearest_height_query=height_map.query_nearest)
+    terrain = TerrainContact(
+        fk,
+        ("root",),
+        height_map.query,
+        sole,
+        nearest_height_query=height_map.query_nearest,
+        hole_clearance=height_map.hole_clearance,
+    )
     dynamics = VisionDynamics(
         torch.ones(1), torch.zeros(1), 0.02, 4, num_feet=1, terrain_contact=terrain, latent_dim=4, hidden_dims=()
     )
@@ -206,14 +219,14 @@ def test_imagined_gap_termination_uses_nearby_terrain_above_the_gap_floor():
         include_critic=True,
     )
     state = torch.zeros(2, 15)
-    state[:, 2] = torch.tensor([0.75, 0.1])
+    state[:, 2] = torch.tensor([0.75, 0.25])
     state[:, 6] = 1.0
     state.requires_grad_()
     root, nearby = terrain.root_clearances(state)
-    torch.testing.assert_close(root, torch.tensor([1.75, 1.1]))
-    torch.testing.assert_close(nearby, torch.tensor([0.75, 0.1]))
+    torch.testing.assert_close(root, torch.tensor([1.25, 0.75]))
+    torch.testing.assert_close(nearby, torch.tensor([0.75, 0.25]))
     termination = imagination._termination(state, torch.full((2,), -1.0))
-    assert termination[0] < 1e-4 and termination[1] > 0.999
+    assert termination[0] < 1e-4 and termination[1] > 0.9
     gradient = torch.autograd.grad(termination[1], state)[0]
     assert gradient.isfinite().all() and gradient[1, 2] < 0
     assert terrain.critic_features(state).shape == (2, terrain.critic_feature_dim)

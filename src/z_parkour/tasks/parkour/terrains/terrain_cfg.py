@@ -8,6 +8,7 @@ https://github.com/project-instinct/InstinctLab/tree/de6b92f
 
 from isaaclab.terrains import FlatPatchSamplingCfg, TerrainGeneratorCfg
 
+from .importer import ParkourTerrainGenerator
 from .terrains import (
     HfParkourDiscreteObstaclesTerrainCfg,
     HfParkourInvertedPyramidSlopedTerrainCfg,
@@ -30,6 +31,7 @@ def _target_patch_sampling(at_edge: bool = False) -> dict[str, FlatPatchSampling
 
 
 PARKOUR_TILE_TERRAINS_CFG = TerrainGeneratorCfg(
+    class_type=ParkourTerrainGenerator,
     seed=0,
     size=(8.0, 8.0),
     border_width=3.0,

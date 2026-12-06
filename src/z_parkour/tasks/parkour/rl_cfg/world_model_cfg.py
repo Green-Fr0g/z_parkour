@@ -89,7 +89,7 @@ class ParkourRunnerCfg:
     num_steps_per_env: int = 1
     warmup_steps: int = 16
     replay_ratio: float = 16.0
-    world_model_only_updates: int = 300
+    world_model_only_updates: int = 0
     log_interval: int = 10
     save_interval: int = 1_000
     replay_capacity: int = 500
