@@ -170,7 +170,7 @@ class _GenCoordDynamics(nn.Module):
         if self.terrain_contact is not None:
             if terrain_features is not None:
                 raise ValueError("TerrainContact computes its own terrain features.")
-            geometry = self.terrain_contact.geometry(state)
+            geometry = self.terrain_contact.geometry(state, self.dt)
             terrain_features = geometry.features
         if terrain_features is None:
             if self.terrain_feature_dim:

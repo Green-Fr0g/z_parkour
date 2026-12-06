@@ -19,6 +19,7 @@ authors = [
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "isaaclab==3.0.0",
+    "onnx",
     "tensorboard",
     "tensordict",
     "viser>=1.0.24",

@@ -44,3 +44,4 @@ from .rewards import (
     track_anchor_angular_velocity,
     track_anchor_lin_vel_xy,
 )
+from .terminations import fallen_into_gap

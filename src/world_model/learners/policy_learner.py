@@ -16,8 +16,9 @@ class ImaginationEnv(Protocol):
     """Differentiable rollout contract for the policy learner.
 
     Observations supply actor_obs, pre_action, command, and latent. A critic
-    also reads the critic observation. A step returns per-env reward and
-    termination probability for the transition just taken.
+    also reads the critic observation. An optional bootstrap_cutoff flag on
+    the successor replaces the remaining actor return with that state's value.
+    A step returns per-env reward and termination probability for the transition.
     """
 
     def reset(self, starts: TensorDictBase) -> TensorDictBase: ...
@@ -74,8 +75,18 @@ class PolicyLearner:
         return self._train_batch(starts)
 
     def _train_batch(self, starts: TensorDictBase) -> dict[str, torch.Tensor]:
-        total_return, rollout, last_observations, survival = self._collect_model_rollout(starts)
-        bootstrap = self._bootstrap(last_observations, survival)
+        critic_parameters = () if self.critic is None else tuple(self.critic.parameters())
+        trainable = tuple(parameter.requires_grad for parameter in critic_parameters)
+        if self.critic is not None:
+            self.critic.eval().requires_grad_(False)
+        try:
+            total_return, rollout, last_observations, survival = self._collect_model_rollout(starts)
+            bootstrap = self._bootstrap(last_observations, survival)
+        finally:
+            if self.critic is not None:
+                self.critic.train()
+                for parameter, requires_grad in zip(critic_parameters, trainable, strict=True):
+                    parameter.requires_grad_(requires_grad)
         if bootstrap is not None:
             total_return = total_return + self.gamma**self.horizon * survival * bootstrap
 
@@ -83,7 +94,9 @@ class PolicyLearner:
         grad_norm = self._update_actor(actor_loss)
         metrics = {"actor_loss": actor_loss.detach(), "actor_grad_norm": grad_norm.detach()}
         if bootstrap is not None:
-            metrics["critic_loss"] = self._fit_critic(torch.stack(rollout), bootstrap.detach())
+            trajectory = torch.stack(rollout)
+            metrics["critic_loss"] = self._fit_critic(trajectory, bootstrap.detach())
+            metrics["touchdown_cutoff_fraction"] = trajectory["bootstrap_cutoff"].float().mean()
         return metrics
 
     def _collect_model_rollout(
@@ -107,12 +120,23 @@ class PolicyLearner:
             total_return = total_return + self.gamma**step * survival * reward
             survival = survival * continuation
             if critic_input is not None:
+                cutoff = next_observations.get("bootstrap_cutoff")
+                if cutoff is None:
+                    cutoff = torch.zeros_like(termination, dtype=torch.bool)
+                elif cutoff.dtype != torch.bool or cutoff.shape != starts.batch_size:
+                    raise ValueError("Expected one boolean bootstrap cutoff flag per rollout.")
+                elif step + 1 < self.horizon:
+                    value = self._bootstrap(next_observations, survival)
+                    assert value is not None
+                    total_return = total_return + self.gamma ** (step + 1) * survival * value.masked_fill(~cutoff, 0)
+                    survival = survival.masked_fill(cutoff, 0)
                 rollout.append(
                     TensorDict(
                         {
                             "critic": critic_input,
                             "reward": reward.detach().clone(),
                             "continuation": continuation.detach(),
+                            "bootstrap_cutoff": cutoff,
                         },
                         batch_size=starts.batch_size,
                     )

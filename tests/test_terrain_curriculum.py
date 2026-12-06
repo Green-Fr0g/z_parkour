@@ -5,13 +5,48 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from tensordict import TensorDict
 
+from isaaclab.managers import TerminationManager
+
+from world_model.envs import ParkourImaginationEnv
+from world_model.kinematics import ForwardKinematics, RobotModel
+from world_model.modules import DepthAutoencoder, VisionDynamics
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
+from z_parkour.tasks.parkour.parkour_env_cfg import TerminationsCfg
+from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
 
 class Scene(dict):
     pass
+
+
+def test_gap_termination_in_task_manager():
+    heights = torch.zeros(9, 9)
+    heights[3:6] = -1.0
+    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-0.4, -0.4), 0.1)
+    positions = torch.tensor([[0.0, 0.0, 0.75], [0.0, 0.0, 0.1], [0.0, 0.0, 0.3], [2.0, 0.0, 0.1]])
+    quaternions = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(len(positions), 1)
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            root_link_pos_w=SimpleNamespace(torch=positions),
+            root_link_quat_w=SimpleNamespace(torch=quaternions),
+        )
+    )
+    scene = Scene(robot=robot)
+    scene.terrain = SimpleNamespace(get_height_map=lambda: height_map)
+    env = SimpleNamespace(
+        num_envs=len(positions), device="cpu", scene=scene, sim=SimpleNamespace(is_playing=lambda: True)
+    )
+    config = TerminationsCfg().fallen_into_gap
+    manager = TerminationManager({"fallen_into_gap": config}, env)
+    assert manager.compute().tolist() == [False, True, False, False]
+    assert manager.terminated.tolist() == [False, True, False, False]
+    assert not manager.time_outs.any()
+
+    manager.get_term_cfg("fallen_into_gap").params["min_hole_clearance"] = 0.0
+    assert not manager.compute().any()
 
 
 @pytest.fixture
@@ -62,10 +97,11 @@ def test_goal_record_tracks_world_target_and_clock(setup_env):
     cmd.goal_w[0, :2] = torch.tensor([8.0, -2.0])
     cmd.goal_deadline[0] = 20.0
     cmd._goal_start_step[0] = 90
+    cmd._hold_steps[0] = 4
     env.common_step_counter = 100
     record = cmd.goal_record()[0]
     # World-frame target, speed limits, elapsed and allotted seconds.
-    assert record.tolist() == pytest.approx([8.0, -2.0, 0.6, 1.0, 0.2, 20.0])
+    assert record.tolist() == pytest.approx([8.0, -2.0, 0.6, 1.0, 0.2, 20.0, 4.0])
     # A standing environment commands no forward speed but keeps its target and clock.
     cmd._is_standing_env[0] = True
     assert cmd.goal_record()[0, 2].item() == 0.0
@@ -90,6 +126,66 @@ def test_turn_deadline_and_dwell(setup_env):
     cmd.compute(env.step_dt)
     assert cmd.command_counter[2] == 2
     assert not cmd.first_goal_reached[2]
+
+
+def test_imagined_goal_dwell_and_deadline_switch_within_the_recorded_tiles(monkeypatch):
+    dynamics = VisionDynamics(torch.ones(1), torch.zeros(1), 0.02, 4, latent_dim=4, hidden_dims=())
+    with torch.no_grad():
+        dynamics.network[-1].weight.zero_()
+        dynamics.network[-1].bias.zero_()
+    fk = ForwardKinematics(RobotModel("root", {}, ("joint",), ("root",)))
+    goal_cfg = ParkourGoalCommandCfg(forward_speed_range=(0.6, 0.6), goal_hold_s=0.04)
+    standing_at_reward = []
+
+    def reward(state, prediction, *, standing_requested, **kwargs):
+        standing_at_reward.append(standing_requested)
+        return state[:, 0] * 0.0, {}
+
+    imagination = ParkourImaginationEnv(
+        dynamics,
+        DepthAutoencoder(1, (4, 4), 4),
+        fk,
+        reward,
+        goal_cfg,
+        torch.zeros(1),
+        torch.zeros(1),
+        orientation_limit=1.0,
+        terrain_half_extent=(10.0, 10.0),
+        candidate_goals_w=torch.tensor([[[[4.0, 0.0, 0.0]]], [[[6.0, 0.0, 0.0]]]]),
+        proprio_noise_bounds=torch.tensor([0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    )
+    state = torch.zeros(2, 15)
+    state[:, 6] = 1
+    record = torch.tensor([[0.0, 0.0, 0.6, 1.0, 0.02, 10.0, 1.0], [1.0, 0.0, 0.6, 1.0, 1.0, 0.97, 0.0]])
+    starts = TensorDict(
+        state=state,
+        goal_record=record,
+        terrain_cell=torch.tensor([[0, 0], [1, 0]]),
+        sim_ctx=torch.zeros(2, 5),
+        actor_obs=torch.zeros(2, 2, 8),
+        pre_action=torch.zeros(2, 2, 1),
+        history_padding=torch.tensor([[True, False], [False, False]]),
+        depth=torch.zeros(2, 1, 4, 4),
+        batch_size=[2],
+    )
+
+    def noise_draw(observation):
+        if observation.ndim == 3:
+            return observation.new_tensor([0.25, 0.75])[None, :, None].expand_as(observation)
+        return torch.full_like(observation, 0.975)
+
+    monkeypatch.setattr(torch, "rand_like", noise_draw)
+    initial = imagination.reset(starts)
+    torch.testing.assert_close(initial["actor_obs"][..., 2], torch.tensor([[0.25, 0.25], [-0.25, 0.25]]))
+    assert starts["actor_obs"].count_nonzero() == 0
+    observations, _, termination = imagination.step(torch.zeros(2, 1))
+    torch.testing.assert_close(observations["actor_obs"][:, -1, 2], torch.full((2,), -0.525))
+    assert (termination < 1e-5).all()
+    assert standing_at_reward[0].tolist() == [True, False]
+    torch.testing.assert_close(observations["command"][:, 0], torch.full((2,), 0.6))
+    assert imagination._goal_record[:, 0].tolist() == [4.0, 6.0]
+    assert imagination._goal_record[:, [4, 6]].count_nonzero() == 0
+    assert starts["goal_record"][:, 0].tolist() == [0.0, 1.0]
 
 
 def test_terminal_frame_and_failure_priority(setup_env):

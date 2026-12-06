@@ -5637,6 +5637,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "isaaclab" },
+    { name = "onnx" },
     { name = "tensorboard" },
     { name = "tensordict" },
     { name = "viser" },
@@ -5747,6 +5748,7 @@ requires-dist = [
     { name = "isaaclab", extras = ["video"], marker = "extra == 'video'", specifier = "==3.0.0" },
     { name = "isaaclab", extras = ["viser"], marker = "extra == 'viser'", specifier = "==3.0.0" },
     { name = "isaaclab", extras = ["wandb"], marker = "extra == 'wandb'", specifier = "==3.0.0" },
+    { name = "onnx" },
     { name = "rl-games", marker = "extra == 'rl-games'", git = "https://github.com/isaac-sim/rl_games.git?rev=5cf4f9ff07e9a01bbefd167cf19b6804b294b51c" },
     { name = "standard-distutils", marker = "extra == 'rl-games'" },
     { name = "tensorboard" },

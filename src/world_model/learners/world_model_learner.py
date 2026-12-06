@@ -24,10 +24,17 @@ class WorldModelLearner:
         terrain_features: Callable[[torch.Tensor], torch.Tensor] | None = None,
         learning_rate: float = 2e-4,
         max_grad_norm: float = 1.0,
-        contact_weight: float = 1.0,
-        force_weight: float = 1.0,
+        contact_weight: float = 0.5,
+        force_weight: float = 0.5,
         latent_weight: float = 1.0,
         force_scale: float = 100.0,
+        impact_threshold: float = 450.0,
+        nominal_root_position_error: float = 0.01,
+        nominal_root_orientation_error: float = 0.02,
+        nominal_joint_position_error: float = 0.1,
+        nominal_root_velocity_error: float = 1.0,
+        nominal_root_angular_velocity_error: float = math.pi,
+        nominal_joint_velocity_error: float = 3.14,
     ) -> None:
         if isinstance(dynamics, VisionDynamics):
             if depth_model is None or dynamics.latent_dim != depth_model.latent_dim:
@@ -41,6 +48,19 @@ class WorldModelLearner:
             raise ValueError("max_grad_norm and force_scale must be finite and positive.")
         if any(not math.isfinite(x) or x < 0 for x in (contact_weight, force_weight, latent_weight)):
             raise ValueError("Loss weights must be finite and nonnegative.")
+        if not math.isfinite(impact_threshold) or impact_threshold < 0:
+            raise ValueError("The impact threshold must be finite and nonnegative.")
+        nominal_errors = {
+            "root_position_loss": nominal_root_position_error,
+            "root_orientation_loss": nominal_root_orientation_error,
+            "joint_position_loss": nominal_joint_position_error,
+            "root_velocity_loss": nominal_root_velocity_error,
+            "root_angular_velocity_loss": nominal_root_angular_velocity_error,
+            "joint_velocity_loss": nominal_joint_velocity_error,
+        }
+        if any(not math.isfinite(error) or error <= 0 for error in nominal_errors.values()):
+            raise ValueError("Nominal state errors must be finite and positive.")
+        self._state_error_squares = {name: error**2 for name, error in nominal_errors.items()}
         self.dynamics = dynamics
         self.depth_model = depth_model
         self.terrain_features = terrain_features
@@ -49,6 +69,7 @@ class WorldModelLearner:
         self.force_weight = force_weight
         self.latent_weight = latent_weight
         self.force_scale = force_scale
+        self.impact_threshold = impact_threshold
         joints = dynamics.num_joints
         self.state_loss_widths = {
             "root_position_loss": 3,
@@ -115,7 +136,9 @@ class WorldModelLearner:
             dynamics.update_latent_stats(latent, latents[:, 1:])
 
         prediction, predicted_latents = self._rollout(states[:, 0], actions, contexts, latent)
-        losses = self._compute_losses(prediction, batch[:, 1:])
+        targets = batch[:, 1:]
+        losses = self._compute_losses(prediction, targets)
+        losses.update(self._foot_metrics(prediction, targets, batch["foot_contact"][:, :-1]))
         if predicted_latents is not None and latents is not None:
             targets = latents[:, 1:]
             variance = targets.var(dim=(0, 1), correction=0).mean().clamp_min(1e-6)
@@ -160,14 +183,43 @@ class WorldModelLearner:
 
     def _compute_losses(self, prediction: DynamicsOutput, targets: TensorDictBase) -> dict[str, torch.Tensor]:
         state_losses = self._state_losses(prediction.next_state, targets["state"])
-        state_loss = sum(loss * self.state_loss_widths[name] for name, loss in state_losses.items())
+        state_loss = sum(state_losses[name] * width for name, width in self.state_loss_widths.items())
         state_loss = state_loss / sum(self.state_loss_widths.values())
         contact_loss = F.binary_cross_entropy_with_logits(prediction.foot_contact_logits, targets["foot_contact"])
-        force_loss = F.smooth_l1_loss(
-            prediction.foot_contact_force / self.force_scale, targets["foot_contact_force"] / self.force_scale
+        force_loss = (
+            F.smooth_l1_loss(
+                prediction.foot_contact_force / self.force_scale,
+                targets["foot_contact_force"] / self.force_scale,
+                reduction="none",
+            )
+            .sum(dim=-1)
+            .mean()
         )
         loss = state_loss + self.contact_weight * contact_loss + self.force_weight * force_loss
         return dict(loss=loss, state_loss=state_loss, contact_loss=contact_loss, force_loss=force_loss, **state_losses)
+
+    @torch.no_grad()
+    def _foot_metrics(
+        self, prediction: DynamicsOutput, targets: TensorDictBase, previous_contact: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        contact = prediction.foot_contact_logits > 0
+        actual_contact = targets["foot_contact"].bool()
+        true_positive = contact & actual_contact
+        touchdown = actual_contact & ~previous_contact.bool()
+        sim_force = targets["foot_contact_force"]
+        predicted_force = prediction.foot_contact_force
+        error = predicted_force - sim_force
+        return {
+            "contact_accuracy": (contact == actual_contact).float().mean(),
+            "contact_recall_first_step": true_positive[:, 0].sum() / actual_contact[:, 0].sum().clamp_min(1),
+            "contact_recall_last_step": true_positive[:, -1].sum() / actual_contact[:, -1].sum().clamp_min(1),
+            "touchdown_count": touchdown.sum(),
+            "touchdown_recall": (contact & touchdown).sum() / touchdown.sum().clamp_min(1),
+            "force_error_n": error.norm(dim=-1).mean(),
+            "vertical_force_error_n": error[..., 2].abs().mean(),
+            "sim_impact": (sim_force.norm(dim=-1) - self.impact_threshold).clamp_min(0.0).mean() / 100.0,
+            "predicted_impact": (predicted_force.norm(dim=-1) - self.impact_threshold).clamp_min(0.0).mean() / 100.0,
+        }
 
     def _state_losses(self, predicted: torch.Tensor, target: torch.Tensor) -> dict[str, torch.Tensor]:
         joints = self.dynamics.num_joints
@@ -175,11 +227,12 @@ class WorldModelLearner:
         p_pos, p_quat, p_joints, p_vel, p_angular, p_rates = predicted.split(widths, dim=-1)
         t_pos, t_quat, t_joints, t_vel, t_angular, t_rates = target.split(widths, dim=-1)
         # Rotation matrices give the same target for q and -q.
-        return {
-            "root_position_loss": F.mse_loss(p_pos, t_pos) / 0.01**2,
-            "root_orientation_loss": 0.5 * F.mse_loss(matrix_from_quat(p_quat), matrix_from_quat(t_quat)) / 0.02**2,
-            "joint_position_loss": F.mse_loss(p_joints, t_joints) / 0.1**2,
+        errors = {
+            "root_position_loss": F.mse_loss(p_pos, t_pos),
+            "root_orientation_loss": 0.5 * F.mse_loss(matrix_from_quat(p_quat), matrix_from_quat(t_quat)),
+            "joint_position_loss": F.mse_loss(p_joints, t_joints),
             "root_velocity_loss": F.mse_loss(p_vel, t_vel),
-            "root_angular_velocity_loss": F.mse_loss(p_angular, t_angular) / math.pi**2,
-            "joint_velocity_loss": F.mse_loss(p_rates, t_rates) / 3.14**2,
+            "root_angular_velocity_loss": F.mse_loss(p_angular, t_angular),
+            "joint_velocity_loss": F.mse_loss(p_rates, t_rates),
         }
+        return {name: error / self._state_error_squares[name] for name, error in errors.items()}

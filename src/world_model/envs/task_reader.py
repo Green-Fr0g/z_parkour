@@ -67,7 +67,10 @@ class ParkourTaskReader:
             y = sole["sole_local_y_start"] + sole["sole_local_y_spacing"] * torch.arange(3, device=action_scale.device)
             xy = torch.cartesian_prod(x, y)
             sole_points = torch.cat((xy, torch.full_like(xy[:, :1], sole["sole_local_z"])), dim=-1)
-            terrain_contact = TerrainContact(fk, feet, self.height_map().query, sole_points)
+            height_map = self.height_map()
+            terrain_contact = TerrainContact(
+                fk, feet, height_map.query, sole_points, nearest_height_query=height_map.query_nearest
+            )
 
         args = (action_scale, action_offset, self._task.step_dt, self._task.cfg.decimation)
         kwargs = dict(
@@ -94,20 +97,32 @@ class ParkourTaskReader:
 
     def replay_observations(self, observations) -> dict[str, torch.Tensor]:
         """Copy the current observations and previous action into replay field names."""
-        previous_action = self._task.action_manager.action
-        num_joints = previous_action.shape[-1]
+        actor_obs, previous_action, _, depth = self.policy_observations(observations)
+        terrain = self._task.scene.terrain
         vision = observations["vision"]
         world_model = observations["world_model"]
         return {
             "state": world_model["state"].clone(),
-            "actor_obs": observations["actor"][..., : 6 + 2 * num_joints].clone(),
+            "actor_obs": actor_obs.clone(),
             "pre_action": previous_action.clone(),
-            "goal_record": observations["goal"]["record"][..., :4].clone(),
-            "depth": vision["depth"].clone(),
+            "goal_record": observations["goal"]["record"].clone(),
+            "terrain_cell": torch.stack((terrain.terrain_levels, terrain.terrain_types), dim=-1),
+            "depth": depth.clone(),
             "clean_depth": vision["depth_clean"].clone(),
             "foot_contact": world_model["foot_contact"].clone(),
             "foot_contact_force": world_model["foot_contact_force"].clone(),
         }
+
+    def policy_observations(self, observations) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Read the latest actor frame, previous action, command, and noisy depth."""
+        previous_action = self._task.action_manager.action
+        num_joints = previous_action.shape[-1]
+        return (
+            observations["actor"][..., : 6 + 2 * num_joints],
+            previous_action,
+            observations["goal"]["velocity"],
+            observations["vision"]["depth"],
+        )
 
     def encoder_bias(self) -> torch.Tensor:
         """Return the realized encoder bias in radians, shaped (num_envs, num_joints)."""

@@ -352,7 +352,7 @@ class RewardsCfg:
 
 @configclass
 class TerminationsCfg:
-    """End an episode at the time limit, out of bounds, or when the root tilts too far."""
+    """End an episode on time limit, terrain exit, excessive tilt, or a fall into a gap."""
 
     time_out = DoneTerm(
         func=mdp.time_out,
@@ -370,6 +370,14 @@ class TerminationsCfg:
         time_out=False,
         params={
             "limit_angle": math.radians(70.0),
+        },
+    )
+    fallen_into_gap = DoneTerm(
+        func=mdp.fallen_into_gap,
+        time_out=False,
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+            "min_hole_clearance": 0.3,
         },
     )
 

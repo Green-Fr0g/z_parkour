@@ -18,9 +18,8 @@ if TYPE_CHECKING:
 def parkour_goal_record(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """World-frame goal record the imagination advances on its own.
 
-    Layout: target x, target y (m, world), forward speed limit (m/s), yaw rate limit (rad/s), elapsed time
-    and allotted time on this goal (s). Storing the world target instead of the derived command lets the
-    world model recompute the velocity from its predicted pose and advance the clock while it imagines.
+    The record contains the world target XY, forward and yaw limits, elapsed
+    and allotted seconds, and accumulated dwell steps.
     """
     return env.command_manager.get_term(command_name).goal_record()
 

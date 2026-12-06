@@ -24,8 +24,7 @@ class FieldSpec:
 class Transition:
     """One control step for all environments, with the environment axis first.
 
-    Within an episode, row t+1 supplies the successor to state[t]. All tensors
-    are float32 except terminated and truncated, which are bool.
+    Within an episode, row t+1 supplies the successor to state[t].
 
     Termination flags come from the preceding step and mark the boundary into
     this row. After autoreset, state and contact observations describe the
@@ -35,13 +34,13 @@ class Transition:
     # At decision step t.
     # [env, 13 + 2 * joints], world root position, xyzw rotation, joint angles, world root twist, joint rates.
     state: torch.Tensor
-    # [env, 6 + 2 * joints], projected gravity, root angular velocity, biased relative joint angles and rates.
+    # [env, 6 + 2 * joints], proprioception before adding per-step observation noise.
     actor_obs: torch.Tensor
     pre_action: torch.Tensor  # Raw action from t-1, [env, joints], zero at episode start.
     action: torch.Tensor  # Raw action for t, [env, joints].
-    # [env, 4], world waypoint x/y (m), forward limit (m/s), yaw-rate limit (rad/s).
-    # A zero forward limit marks a standing command and zeros its commanded yaw rate.
+    # [env, 7], world waypoint XY, speed limits, elapsed and allotted seconds, dwell steps.
     goal_record: torch.Tensor
+    terrain_cell: torch.Tensor | None = None  # [env, 2], tile row and column, long.
     # [env, 4 + joints], raw foot friction, torso-local CoM offset xyz (m), encoder bias (rad) in action order.
     sim_ctx: torch.Tensor
     depth: torch.Tensor | None = None  # Noisy depth, [env, 1, height, width], normalized to [0, 1].
@@ -185,36 +184,51 @@ class ReplayBuffer:
         batch["vision_padding"] = padding
         return batch
 
-    def sample_causal(self, history_frame: int, v_frame: int, v_stride: int) -> TensorDict:
+    def sample_causal(
+        self,
+        history_frame: int,
+        v_frame: int,
+        v_stride: int,
+        *,
+        state_history_length: int = 0,
+        batch_size: int | None = None,
+    ) -> TensorDict:
         """Sample policy start rows and histories ending at their decision step.
 
         Actor observations and previous actions use consecutive steps. Depth uses
         v_stride control steps between frames, with shape [batch, v_frame, H, W].
         Set v_frame to zero to skip vision. Padding repeats the earliest retained
         frame in the episode, with True entries in history_padding and vision_padding.
-        The batch size is num_envs. Sample environment IDs with replacement.
+        Optional state histories contain consecutive rows ending at the start.
+        Environment IDs are sampled with replacement. Batch size defaults to num_envs.
         """
-        if history_frame < 1 or v_frame < 0 or v_stride < 1:
-            raise ValueError("Expected positive history_frame and v_stride, and nonnegative v_frame")
+        if history_frame < 1 or v_frame < 0 or v_stride < 1 or state_history_length < 0:
+            raise ValueError("Expected positive history_frame and v_stride, and nonnegative vision and state lengths")
         if self.num_transitions == 0:
             raise RuntimeError("cannot sample causal history from an empty replay buffer")
         if not {"actor_obs", "pre_action"} <= self._schema.keys():
             raise ValueError("Policy sampling requires actor_obs and pre_action")
         if v_frame and "depth" not in self._schema:
             raise ValueError("Visual policy sampling requires stored depth frames")
+        batch_size = self.num_envs if batch_size is None else batch_size
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
 
         base = self._step - self.num_transitions
-        env = torch.randint(self.num_envs, (self.num_envs,), device=self.device)
-        age = torch.randint(self.num_transitions, (self.num_envs, 1), device=self.device).squeeze(-1)
+        env = torch.randint(self.num_envs, (batch_size,), device=self.device)
+        age = torch.randint(self.num_transitions, (batch_size, 1), device=self.device).squeeze(-1)
         start_slots = (base + age) % self.buffer_size
         batch = self._storage.exclude("actor_obs", "pre_action", "depth", "clean_depth")[env, start_slots]
 
-        lookback = max(history_frame - 1, (v_frame - 1) * v_stride)
+        lookback = max(history_frame - 1, (v_frame - 1) * v_stride, state_history_length - 1)
         first_age = self._first_history_age(base, env, age, lookback)
         actor_slots, padding = self._history_slots(base, age, first_age, history_frame)
         batch["actor_obs"] = self._storage["actor_obs"][env[:, None], actor_slots]
         batch["pre_action"] = self._storage["pre_action"][env[:, None], actor_slots]
         batch["history_padding"] = padding
+        if state_history_length:
+            state_slots, _ = self._history_slots(base, age, first_age, state_history_length)
+            batch["state_history"] = self._storage["state"][env[:, None], state_slots]
 
         if v_frame:
             vision_slots, padding = self._history_slots(base, age, first_age, v_frame, v_stride)

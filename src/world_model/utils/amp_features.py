@@ -47,7 +47,12 @@ class AMPFeatures:
         self.observation_dim = 15 * len(self.indices)
 
     def __call__(self, state: torch.Tensor) -> torch.Tensor:
-        return body_amp_features(*self.fk.from_state(state), self.anchor, self.indices)
+        return self.from_bodies(*self.fk.from_state(state))
+
+    def from_bodies(
+        self, pos: torch.Tensor, quat: torch.Tensor, linear: torch.Tensor, angular: torch.Tensor
+    ) -> torch.Tensor:
+        return body_amp_features(pos, quat, linear, angular, self.anchor, self.indices)
 
     def from_prediction(self, aux: torch.Tensor, rep: torch.Tensor) -> torch.Tensor:
         """Restore each predicted GenCoord frame before projecting its link features."""

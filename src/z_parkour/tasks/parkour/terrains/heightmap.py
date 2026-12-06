@@ -1,9 +1,34 @@
 """Shared terrain height map with world-coordinate queries."""
 
 import math
+from collections.abc import Callable
 
 import torch
 import warp as wp
+
+from isaaclab.utils.math import quat_apply, yaw_quat
+
+
+def hole_scan_offsets(reference: torch.Tensor) -> torch.Tensor:
+    """Build the TGI 5 by 5 scan covering ±0.3 m around the root."""
+    axis = torch.linspace(-0.3, 0.3, 5, device=reference.device, dtype=reference.dtype)
+    xy = torch.cartesian_prod(axis, axis)
+    return torch.cat((xy, torch.zeros_like(xy[:, :1])), dim=-1)
+
+
+def nearby_terrain_clearance(
+    root_pos: torch.Tensor,
+    root_quat: torch.Tensor,
+    offsets: torch.Tensor,
+    height_query: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
+) -> torch.Tensor:
+    """Measure the root's vertical clearance above the highest valid scan sample."""
+    heading = yaw_quat(root_quat).unsqueeze(-2)
+    samples = root_pos.unsqueeze(-2) + quat_apply(heading, offsets)
+    heights, valid = height_query(samples[..., :2])
+    best = heights.detach().masked_fill(~valid, -torch.inf).argmax(dim=-1, keepdim=True)
+    highest = heights.gather(-1, best).squeeze(-1)
+    return torch.where(valid.any(dim=-1), root_pos[..., 2] - highest, torch.inf)
 
 
 @wp.kernel
@@ -32,6 +57,11 @@ class TerrainHeightMap:
         self.origin_xy = origin_xy
         self.resolution = resolution
         self._origin = heights.new_tensor(origin_xy)
+        self._hole_offsets = hole_scan_offsets(heights)
+
+    def hole_clearance(self, root_pos: torch.Tensor, root_quat: torch.Tensor) -> torch.Tensor:
+        """Return root clearance above the terrain around the robot."""
+        return nearby_terrain_clearance(root_pos, root_quat, self._hole_offsets, self.query)
 
     @classmethod
     def from_mesh(cls, mesh: wp.Mesh, bounds: tuple, resolution: float = 0.04) -> "TerrainHeightMap":
@@ -75,3 +105,12 @@ class TerrainHeightMap:
             & (self.valid[i + 1, j + 1] | (u * v == 0))
         )
         return height, valid
+
+    def query_nearest(self, xy_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return height and validity at the nearest grid cell without blending terrain edges."""
+        x, y = ((xy_w - self._origin) / self.resolution).unbind(dim=-1)
+        nx, ny = self.heights.shape
+        inside = (x >= 0) & (x <= nx - 1) & (y >= 0) & (y <= ny - 1)
+        i = x.round().long().clamp(0, nx - 1)
+        j = y.round().long().clamp(0, ny - 1)
+        return self.heights[i, j], inside & self.valid[i, j]
