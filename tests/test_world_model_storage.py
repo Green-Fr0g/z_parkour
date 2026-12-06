@@ -1,5 +1,6 @@
 """Storage boundaries for recorder rows, AMP windows and camera history."""
 
+import pytest
 import torch
 
 from world_model.storage import AMPReplayBuffer, ReplayBuffer, Transition
@@ -151,7 +152,7 @@ def test_collector_aligns_contacts_and_previous_flags_with_input_observation():
         return dict(
             actor=torch.full((3, 75), float(value)),
             goal=dict(record=(torch.arange(6, dtype=torch.float32) + value + 1).repeat(3, 1)),
-            vision=dict(depth=torch.zeros(3, 1, 2, 2), depth_clean=torch.zeros(3, 1, 2, 2)),
+            vision=dict(depth=torch.full((3, 1, 2, 2), float(value)), depth_clean=torch.zeros(3, 1, 2, 2)),
             world_model=dict(
                 state=torch.full((3, 59), float(value)),
                 foot_contact=torch.full((3, 2), value + 1.0),
@@ -196,6 +197,8 @@ def test_collector_aligns_contacts_and_previous_flags_with_input_observation():
     obs, _, terminated, truncated, _ = collector.step(env.obs_buf, torch.ones(3, 23))
     assert terminated.tolist() == [True, False, False]
     assert truncated.tolist() == [False, False, True]
+    with pytest.raises(RuntimeError, match="replay buffer does not contain a full sequence"):
+        collector.replay_buffer.sample(2, 4, v_frame=3, v_stride=1)
     obs, *_ = collector.step(obs, torch.full((3, 23), 2.0))
     collector.step(obs, torch.full((3, 23), 3.0))
     rows = collector.replay_buffer._storage
@@ -210,3 +213,8 @@ def test_collector_aligns_contacts_and_previous_flags_with_input_observation():
     assert rows["foot_contact_force"][:, :, 0, 0].tolist() == [[2, 0, 6], [2, 4, 6], [2, 0, 6]]
     assert rows["terminated"].tolist() == [[False, True, False], [False] * 3, [False] * 3]
     assert rows["truncated"].tolist() == [[False] * 3, [False] * 3, [False, True, False]]
+
+    # Only the uninterrupted environment can furnish a full three-row window.
+    batch = collector.replay_buffer.sample(3, 4, v_frame=3, v_stride=1)
+    assert batch["foot_contact_force"][..., 0, 0].tolist() == [[2, 4, 6]] * 4
+    assert batch["depth"][..., 0, 0].tolist() == [[[0, 0, 0], [0, 0, 2], [0, 2, 4]]] * 4

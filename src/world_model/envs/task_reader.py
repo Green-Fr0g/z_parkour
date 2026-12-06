@@ -9,6 +9,7 @@ import torch
 
 if TYPE_CHECKING:
     from world_model.kinematics import ForwardKinematics, RobotModel
+    from world_model.modules import Dynamics, VisionDynamics
     from world_model.utils.rewards import ParkourRewards
     from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
@@ -43,6 +44,43 @@ class ParkourTaskReader:
         if prim is None:
             raise ValueError(f"No robot prim found for {prim_path!r}")
         return load_robot_model(prim, self.joint_names, body_names, root_name=cfg.root_link_name)
+
+    def build_dynamics(
+        self,
+        *,
+        latent_dim: int | None = None,
+        use_terrain_contact: bool = True,
+        hidden_dims: tuple[int, ...] = (2048, 2048, 2048),
+    ) -> Dynamics | VisionDynamics:
+        """Build physical or visual dynamics with the task's control and context parameters."""
+        from world_model.kinematics import ForwardKinematics
+        from world_model.modules import Dynamics, TerrainContact, VisionDynamics
+
+        action_scale, action_offset = self.action_scale_offset()
+        context_scale, context_midpoint = self._sim_context_normalization()
+        feet = self._task.cfg.foot_links
+        terrain_contact = None
+        if use_terrain_contact:
+            fk = ForwardKinematics(self.load_robot_model(feet), dtype=action_scale.dtype, device=action_scale.device)
+            sole = self._task.reward_manager.get_term_cfg("foothold").params
+            x = sole["sole_local_x_start"] + sole["sole_local_x_spacing"] * torch.arange(5, device=action_scale.device)
+            y = sole["sole_local_y_start"] + sole["sole_local_y_spacing"] * torch.arange(3, device=action_scale.device)
+            xy = torch.cartesian_prod(x, y)
+            sole_points = torch.cat((xy, torch.full_like(xy[:, :1], sole["sole_local_z"])), dim=-1)
+            terrain_contact = TerrainContact(fk, feet, self.height_map().query, sole_points)
+
+        args = (action_scale, action_offset, self._task.step_dt, self._task.cfg.decimation)
+        kwargs = dict(
+            num_feet=len(feet),
+            hidden_dims=hidden_dims,
+            sim_context_scale=context_scale,
+            sim_context_midpoint=context_midpoint,
+            terrain_contact=terrain_contact,
+        )
+        dynamics = (
+            Dynamics(*args, **kwargs) if latent_dim is None else VisionDynamics(*args, latent_dim=latent_dim, **kwargs)
+        )
+        return dynamics.to(action_scale)
 
     def observations(self) -> dict[str, torch.Tensor]:
         """Snapshot current task observations after a reset or step using transition field names."""

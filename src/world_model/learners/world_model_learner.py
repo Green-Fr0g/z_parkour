@@ -34,7 +34,8 @@ class WorldModelLearner:
                 raise ValueError("Visual dynamics requires a depth model with the same latent width.")
         elif depth_model is not None:
             raise ValueError("The depth model requires visual dynamics.")
-        if bool(dynamics.terrain_feature_dim) != (terrain_features is not None):
+        external_terrain = dynamics.terrain_feature_dim > 0 and dynamics.terrain_contact is None
+        if external_terrain != (terrain_features is not None):
             raise ValueError("Supply a terrain feature function when the dynamics uses terrain input.")
         if any(not math.isfinite(x) or x <= 0 for x in (max_grad_norm, force_scale)):
             raise ValueError("max_grad_norm and force_scale must be finite and positive.")
@@ -48,13 +49,28 @@ class WorldModelLearner:
         self.force_weight = force_weight
         self.latent_weight = latent_weight
         self.force_scale = force_scale
+        joints = dynamics.num_joints
+        self.state_loss_widths = {
+            "root_position_loss": 3,
+            "root_orientation_loss": 9,
+            "joint_position_loss": joints,
+            "root_velocity_loss": 3,
+            "root_angular_velocity_loss": 3,
+            "joint_velocity_loss": joints,
+        }
         self.optimizers = build_optimizers([dynamics], learning_rate, next(dynamics.parameters()).device)
+
+    @torch.no_grad()
+    def update_normalization(self, state: torch.Tensor, action: torch.Tensor) -> None:
+        """Fit the state and action statistics from fresh simulator observations."""
+        reference = self.dynamics.action_scale
+        self.dynamics.update_normalization(state.to(reference), action.to(reference))
 
     def update(self, sequence: TensorDictBase) -> dict[str, torch.Tensor]:
         """Fit K successor predictions to K+1 replay rows with batch then time axes."""
         batch = self._prepare_sequence(sequence)
         latent_sequence = self._encode_depth(sequence)
-        self.dynamics.train()
+        self.dynamics.train().requires_grad_(True)
         losses = self._sequence_loss(batch, latent_sequence)
 
         grad_norm = optimize_step(self.optimizers, losses["loss"], self.dynamics.parameters(), self.max_grad_norm)
@@ -69,8 +85,12 @@ class WorldModelLearner:
         if sequence["foot_contact"].shape != contact_shape or sequence["foot_contact_force"].shape != force_shape:
             raise ValueError("Replay contact and force targets must match the dynamics foot count.")
         for name in ("terminated", "truncated"):
-            boundary = sequence.get(name)
-            if boundary is not None and boundary[:, 1:].any():
+            flags = sequence.get(name)
+            if flags is None:
+                continue
+            if flags.dtype != torch.bool or flags.shape != sequence.batch_size:
+                raise ValueError(f"Expected one boolean {name} flag per replay row.")
+            if flags[:, 1:].any():
                 raise ValueError("Replay sequences must stay within one episode.")
 
         fields = sequence.select("state", "action", "sim_ctx", "foot_contact", "foot_contact_force")
@@ -89,7 +109,6 @@ class WorldModelLearner:
         states = batch["state"]
         actions = batch["action"][:, :-1]
         contexts = batch["sim_ctx"][:, :-1]
-        dynamics.update_normalization(states[:, :-1], actions, contexts)
         latent = None
         if latents is not None and isinstance(dynamics, VisionDynamics):
             latent = latents[:, 0]
@@ -106,7 +125,11 @@ class WorldModelLearner:
         return losses
 
     def _rollout(
-        self, state: torch.Tensor, actions: torch.Tensor, contexts: torch.Tensor, latent: torch.Tensor | None
+        self,
+        state: torch.Tensor,
+        actions: torch.Tensor,
+        contexts: torch.Tensor,
+        latent: torch.Tensor | None,
     ) -> tuple[DynamicsOutput, torch.Tensor | None]:
         dynamics = self.dynamics
         predicted_states = []
@@ -122,7 +145,7 @@ class WorldModelLearner:
                 predicted_latents.append(latent)
                 prediction = visual_prediction
             else:
-                prediction = dynamics(state, actions[:, step], contexts[:, step], terrain_features=terrain)
+                prediction = dynamics(state, actions[:, step], contexts[:, step], terrain)
             state = prediction.next_state
             predicted_states.append(state)
             contact_logits.append(prediction.foot_contact_logits)
@@ -137,7 +160,8 @@ class WorldModelLearner:
 
     def _compute_losses(self, prediction: DynamicsOutput, targets: TensorDictBase) -> dict[str, torch.Tensor]:
         state_losses = self._state_losses(prediction.next_state, targets["state"])
-        state_loss = torch.stack(tuple(state_losses.values())).mean()
+        state_loss = sum(loss * self.state_loss_widths[name] for name, loss in state_losses.items())
+        state_loss = state_loss / sum(self.state_loss_widths.values())
         contact_loss = F.binary_cross_entropy_with_logits(prediction.foot_contact_logits, targets["foot_contact"])
         force_loss = F.smooth_l1_loss(
             prediction.foot_contact_force / self.force_scale, targets["foot_contact_force"] / self.force_scale
@@ -153,9 +177,9 @@ class WorldModelLearner:
         # Rotation matrices give the same target for q and -q.
         return {
             "root_position_loss": F.mse_loss(p_pos, t_pos) / 0.01**2,
-            "root_orientation_loss": F.mse_loss(matrix_from_quat(p_quat), matrix_from_quat(t_quat)) / 0.02**2,
+            "root_orientation_loss": 0.5 * F.mse_loss(matrix_from_quat(p_quat), matrix_from_quat(t_quat)) / 0.02**2,
             "joint_position_loss": F.mse_loss(p_joints, t_joints) / 0.1**2,
             "root_velocity_loss": F.mse_loss(p_vel, t_vel),
             "root_angular_velocity_loss": F.mse_loss(p_angular, t_angular) / math.pi**2,
-            "joint_velocity_loss": F.mse_loss(p_rates, t_rates) / math.pi**2,
+            "joint_velocity_loss": F.mse_loss(p_rates, t_rates) / 3.14**2,
         }

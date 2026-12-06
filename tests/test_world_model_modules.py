@@ -3,10 +3,22 @@
 import math
 
 import torch
+from tensordict import TensorDict
 from torch import nn
 
+from world_model.kinematics import ForwardKinematics
+from world_model.kinematics.robot_model import Hinge, Link, RobotModel
+from world_model.learners import WorldModelLearner
 from world_model.models import MLP, EmpiricalNormalization
-from world_model.modules import DepthAutoencoder, Discriminator, Dynamics, VisionDynamics, VisionVelocityActor
+from world_model.modules import (
+    DepthAutoencoder,
+    Discriminator,
+    Dynamics,
+    DynamicsOutput,
+    TerrainContact,
+    VisionDynamics,
+    VisionVelocityActor,
+)
 
 
 def test_mlp_layer_norm_is_optional_and_applies_only_to_hidden_layers():
@@ -77,9 +89,8 @@ def test_dynamics_integrates_velocity_deltas_and_rotates_force_into_world_axes()
     action = torch.tensor([1.0])
     sim_ctx = torch.tensor([0.75, 0, 0, 0, 0.25])
     torch.testing.assert_close(model.process_action(action), torch.tensor([2.5]))
-    model.update_normalization(state, action, sim_ctx)
+    model.update_normalization(state, action)
     torch.testing.assert_close(model.action_normalizer.mean, torch.tensor([2.5]))
-    torch.testing.assert_close(model.context_normalizer.mean, sim_ctx)
     result = model(state, action, sim_ctx)
     next_yaw = yaw + 0.625 * 2 * 0.02
     expected_state = torch.tensor(
@@ -100,7 +111,7 @@ def test_dynamics_rollout_gradients_through_earlier_actions():
     action = torch.zeros(2, 3, 2, requires_grad=True)
     sim_ctx = torch.zeros(2, 3, 6)
     terrain = torch.zeros(2, 3, 3)
-    model.update_normalization(state, action, sim_ctx)
+    model.update_normalization(state, action)
     first = model(state, action, sim_ctx, terrain)
     second = model(first.next_state, torch.zeros_like(action), sim_ctx, terrain)
     second.next_state[..., 0].sum().backward()
@@ -108,6 +119,70 @@ def test_dynamics_rollout_gradients_through_earlier_actions():
     assert model.action_normalizer.count.item() == 6
     assert action.grad.isfinite().all()
     assert action.grad.abs().sum() > 0
+
+
+def test_terrain_contact_corrects_velocity_from_the_sole_wrench():
+    zero = torch.zeros(3, dtype=torch.float64)
+    foot = Link(
+        "root",
+        torch.tensor([0.2, 0.0, -1.0], dtype=torch.float64),
+        torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float64),
+        Hinge("ankle", torch.tensor([0.0, 1.0, 0.0], dtype=torch.float64), zero, (-1.0, 1.0)),
+    )
+    fk = ForwardKinematics(RobotModel("root", {"foot": foot}, ("ankle",), ("foot",)))
+
+    def flat_terrain(xy):
+        height = torch.zeros_like(xy[..., 0])
+        return height, torch.ones_like(height, dtype=torch.bool)
+
+    sole = torch.tensor([[0.0, -0.05, 0.0], [0.2, 0.05, 0.0]])
+    contact = TerrainContact(fk, ("foot",), flat_terrain, sole)
+    model = Dynamics(torch.ones(1), torch.zeros(1), 0.02, 4, num_feet=1, terrain_contact=contact, hidden_dims=())
+    with torch.no_grad():
+        model.network[-1].bias[-49:].copy_(torch.eye(7).flatten())
+
+    state = torch.zeros(2, 15)
+    state[:, 6] = 1.0
+    state[:, 2] = torch.tensor([1.0, 2.0])
+    action = torch.zeros(2, 1)
+    context = torch.zeros(2, 5)
+    context[:, 0] = 0.75
+    result = model(state, action, context)
+    force = result.foot_contact_force[0, 0, 2]
+    assert force > 0
+    assert result.foot_contact_force[1].abs().amax() < 1e-5
+    torch.testing.assert_close(result.next_state[0, 10], force / 350.0)
+    torch.testing.assert_close(result.next_state[0, 12], -0.3 * force / 100.0)
+    torch.testing.assert_close(result.next_state[0, 14], -0.1 * force / 50.0)
+
+    successor = model(result.next_state, action, context)
+    learner = WorldModelLearner(model)
+    loss = learner._state_losses(successor.next_state, state)["joint_velocity_loss"]
+    loss.backward()
+    force_magnitude_grad = model.network[-1].bias.grad[8]
+    assert force_magnitude_grad.isfinite() and force_magnitude_grad.abs() > 0
+
+
+def test_world_model_state_loss_weights_six_groups_by_channel_count():
+    model = Dynamics(torch.ones(2), torch.zeros(2), 0.02, 4, hidden_dims=())
+    learner = WorldModelLearner(model)
+    target = torch.zeros(1, 1, 17)
+    target[..., 6] = 1.0
+    state = target.clone()
+    state[..., :3] = 0.01
+    state[..., 5] = 1.0
+    state[..., 6] = 0.0
+    state[..., 7:9] = 0.1
+    state[..., 9:12] = 1.0
+    state[..., 12:15] = math.pi
+    state[..., 15:] = 3.14
+    contacts = torch.zeros(1, 1, 2)
+    forces = torch.zeros(1, 1, 2, 3)
+    labels = TensorDict(state=target, foot_contact=contacts, foot_contact_force=forces, batch_size=[1, 1])
+    losses = learner._compute_losses(DynamicsOutput(state, contacts, forces), labels)
+    # A 180-degree rotation contributes 0.5 * (4 + 4) / 0.02**2.
+    expected = (3 + 4 / 0.02**2 + 2 + 3 + 3 + 2) / 22
+    torch.testing.assert_close(losses["state_loss"], torch.tensor(expected))
 
 
 def test_depth_autoencoder_reconstructs_stacks_with_batch_and_time_axes():
