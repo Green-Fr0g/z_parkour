@@ -18,8 +18,9 @@ authors = [
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "isaaclab==3.0.0",
+    "isaaclab[rsl-rl]==3.0.0",
     "onnx",
+    "rsl-rl-lib==5.5.1",
     "tensorboard",
     "tensordict",
     "viser>=1.0.24",
@@ -86,6 +87,7 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
+"rsl-rl-lib" = { path = "src/rsl_rl", editable = true }
 "omniverseclient" = { index = "pypi-public" }
 "ovphysx" = { index = "pypi-public" }
 "ovrtx" = { index = "pypi-public" }

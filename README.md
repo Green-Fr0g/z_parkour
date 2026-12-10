@@ -17,6 +17,8 @@ environment uses the Newton backend and does not install Isaac Sim:
 The script installs uv when it is missing, pulls the Git LFS assets, creates `.venv`, and runs
 `uv sync --locked`. After validating the environment, it converts the G1-23 walk clips to 50 FPS NPZ files in
 `src/z_parkour/tasks/parkour/config/g1_23/motions/`. Existing NPZ files are reused.
+uv installs the bundled AMP-enabled RSL-RL fork from `src/rsl_rl` as an editable dependency.
+
 Pass optional Isaac Lab extras to `uv sync` with commands like `./z_parkour.sh -i --extra isaacsim`.
 
 This project depends on the published Isaac Lab 3.0.0 wheel; no local Isaac Lab checkout is required.
