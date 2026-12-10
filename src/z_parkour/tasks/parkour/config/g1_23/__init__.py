@@ -9,6 +9,5 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": f"{__name__}.parkour_env_cfg:G1_23DOFParkourEnvCfg",
         "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:G1_23DOFParkourPPORunnerCfg",
-        "world_model_cfg_entry_point": f"{__name__}.agents.world_model_cfg:G1_23DOFParkourWorldModelRunnerCfg",
     },
 )

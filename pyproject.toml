@@ -94,9 +94,6 @@ override-dependencies = [
 "torchaudio" = { index = "pytorch-cu130" }
 "torchvision" = { index = "pytorch-cu130" }
 
-[tool.uv.build-backend]
-module-name = ["z_parkour", "world_model"]
-
 [tool.ruff]
 line-length = 120
 target-version = "py312"

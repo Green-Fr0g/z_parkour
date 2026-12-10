@@ -5,14 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from tensordict import TensorDict
 
 from isaaclab.managers import TerminationManager
 
-from world_model.envs import ParkourImaginationEnv
-from world_model.kinematics import ForwardKinematics, RobotModel
-from world_model.modules import DepthAutoencoder, DynamicsOutput, VisionDynamics
-from world_model.utils.rewards import ParkourRewards
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
 from z_parkour.tasks.parkour.mdp.rewards import foothold
@@ -25,7 +20,7 @@ class Scene(dict):
     pass
 
 
-def test_simulated_and_imagined_foothold_rewards_share_tgi_support():
+def test_foothold_reward_accounts_for_unsupported_sole():
     heights = torch.zeros(41, 41)
     heights[10:20] = -0.5
     height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-1.0, -1.0), 0.05)
@@ -60,35 +55,6 @@ def test_simulated_and_imagined_foothold_rewards_share_tgi_support():
     torch.testing.assert_close(geometry, expected_geometry)
     torch.testing.assert_close(measured, (expected_geometry + 1 - height_map.query_support(xy).mean()).unsqueeze(0))
     torch.testing.assert_close(height_map.query_support(positions.detach()[0, 1, :2]), torch.tensor(1.0))
-
-    rewards = ParkourRewards(
-        {"foothold": -3.0},
-        {"foothold": sole},
-        torch.tensor([[-1.0, 1.0]]),
-        dt=0.02,
-        body_names=("left", "right"),
-        root_name="left",
-        anchor_name="left",
-        foot_names=("left", "right"),
-        height_map=height_map,
-    )
-    state = torch.zeros(1, 15)
-    state[:, 6] = 1
-    zero_action = torch.zeros(1, 1)
-    velocity = torch.zeros_like(positions)
-    predicted, _ = rewards(
-        state,
-        DynamicsOutput(state, torch.tensor([[0.0, -torch.inf]]), forces),
-        bodies=(positions, rotations, velocity, velocity),
-        command=torch.zeros(1, 3),
-        action=zero_action,
-        pre_action=zero_action,
-        standing_requested=torch.zeros(1, dtype=torch.bool),
-    )
-    torch.testing.assert_close(predicted, measured * (-3.0 * 0.02 * 0.5))
-    gradient = torch.autograd.grad(predicted.sum(), positions)[0]
-    assert gradient.isfinite().all() and gradient[0, 0, 0] > 0
-    assert gradient[0, 1].count_nonzero() == 0
 
 
 def test_gap_termination_in_task_manager():
@@ -205,66 +171,6 @@ def test_turn_deadline_and_dwell(setup_env):
     cmd.compute(env.step_dt)
     assert cmd.command_counter[2] == 2
     assert not cmd.first_goal_reached[2]
-
-
-def test_imagined_goal_dwell_and_deadline_switch_within_the_recorded_tiles(monkeypatch):
-    dynamics = VisionDynamics(torch.ones(1), torch.zeros(1), 0.02, 4, latent_dim=4, hidden_dims=())
-    with torch.no_grad():
-        dynamics.network[-1].weight.zero_()
-        dynamics.network[-1].bias.zero_()
-    fk = ForwardKinematics(RobotModel("root", {}, ("joint",), ("root",)))
-    goal_cfg = ParkourGoalCommandCfg(forward_speed_range=(0.6, 0.6), goal_hold_s=0.04)
-    standing_at_reward = []
-
-    def reward(state, prediction, *, standing_requested, **kwargs):
-        standing_at_reward.append(standing_requested)
-        return state[:, 0] * 0.0, {}
-
-    imagination = ParkourImaginationEnv(
-        dynamics,
-        DepthAutoencoder(1, (4, 4), 4),
-        fk,
-        reward,
-        goal_cfg,
-        torch.zeros(1),
-        torch.zeros(1),
-        orientation_limit=1.0,
-        terrain_half_extent=(10.0, 10.0),
-        candidate_goals_w=torch.tensor([[[[4.0, 0.0, 0.0]]], [[[6.0, 0.0, 0.0]]]]),
-        proprio_noise_bounds=torch.tensor([0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    )
-    state = torch.zeros(2, 15)
-    state[:, 6] = 1
-    record = torch.tensor([[0.0, 0.0, 0.6, 1.0, 0.02, 10.0, 1.0], [1.0, 0.0, 0.6, 1.0, 1.0, 0.97, 0.0]])
-    starts = TensorDict(
-        state=state,
-        goal_record=record,
-        terrain_cell=torch.tensor([[0, 0], [1, 0]]),
-        sim_ctx=torch.zeros(2, 5),
-        actor_obs=torch.zeros(2, 2, 8),
-        pre_action=torch.zeros(2, 2, 1),
-        history_padding=torch.tensor([[True, False], [False, False]]),
-        depth=torch.zeros(2, 1, 4, 4),
-        batch_size=[2],
-    )
-
-    def noise_draw(observation):
-        if observation.ndim == 3:
-            return observation.new_tensor([0.25, 0.75])[None, :, None].expand_as(observation)
-        return torch.full_like(observation, 0.975)
-
-    monkeypatch.setattr(torch, "rand_like", noise_draw)
-    initial = imagination.reset(starts)
-    torch.testing.assert_close(initial["actor_obs"][..., 2], torch.tensor([[0.25, 0.25], [-0.25, 0.25]]))
-    assert starts["actor_obs"].count_nonzero() == 0
-    observations, _, termination = imagination.step(torch.zeros(2, 1))
-    torch.testing.assert_close(observations["actor_obs"][:, -1, 2], torch.full((2,), -0.525))
-    assert (termination < 1e-5).all()
-    assert standing_at_reward[0].tolist() == [True, False]
-    torch.testing.assert_close(observations["command"][:, 0], torch.full((2,), 0.6))
-    assert imagination._goal_record[:, 0].tolist() == [4.0, 6.0]
-    assert imagination._goal_record[:, [4, 6]].count_nonzero() == 0
-    assert starts["goal_record"][:, 0].tolist() == [0.0, 1.0]
 
 
 def test_terminal_frame_and_failure_priority(setup_env):
