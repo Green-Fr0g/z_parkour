@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # z_parkour 统一入口脚本。
-# -i/--install: 拉取资产、安装并校验环境、转换 G1-23 的 walk 动作
+# -i/--install: 拉取资产、安装并校验 AMP-PPO 环境、转换 G1-23 walk 动作
 # -l/--list:    列出已注册任务
 
 set -euo pipefail
@@ -92,7 +92,7 @@ sync_dependencies() {
 
 verify_environment() {
     info "校验环境。"
-    uv run python - <<'PY'
+    uv run --no-sync python - <<'PY'
 import importlib
 import platform
 import sys
@@ -113,6 +113,7 @@ modules = [
     "isaaclab_physx",
     "isaaclab_rl",
     "isaaclab_assets",
+    "rsl_rl.algorithms.amp_ppo",
     "tensorboard",
     "viser",
     "z_parkour",
@@ -169,7 +170,7 @@ install_project() {
 list_tasks() {
     ensure_uv
     [[ -x "${VENV_PATH}/bin/python" ]] || die "未发现虚拟环境 ${VENV_PATH}，请先执行 ./z_parkour.sh -i。"
-    uv run isaaclab list_envs "$@"
+    uv run --no-sync isaaclab list_envs "$@"
 }
 
 case "${1:-}" in
@@ -184,7 +185,7 @@ case "${1:-}" in
     -h|--help|"")
         cat <<'EOF'
 用法：
-  ./z_parkour.sh -i                拉取资产、安装并校验环境，最后转换 G1-23 walk 动作
+  ./z_parkour.sh -i                拉取资产、安装 AMP-PPO 环境并转换 G1-23 walk 动作
   ./z_parkour.sh -l                列出已注册训练任务
 
 示例：

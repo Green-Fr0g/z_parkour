@@ -3,7 +3,7 @@
 import gymnasium as gym
 
 gym.register(
-    id="ZParkour-Parkour-GenCoord-G1-23DOF",
+    id="ZParkour-Parkour-PPO-G1-23DOF",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={

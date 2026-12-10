@@ -41,6 +41,7 @@ class AMPPPO(PPO):
         amp_head_weight_decay: float = 0.1,
         amp_exclude_motion_names: tuple[str, ...] = (),
         amp_min_std: float = 0.05,
+        amp_trunk_weight_decay: float = 1.0e-3,
         **ppo_cfg: Any,
     ) -> None:
         """Initialize PPO and its expert-motion discriminator components."""
@@ -82,7 +83,11 @@ class AMPPPO(PPO):
         self.optimizer = optimizer_cls(
             [
                 {"params": chain(self.actor.parameters(), self.critic.parameters()), "name": "policy"},
-                {"params": self.discriminator.trunk.parameters(), "weight_decay": 1.0e-3, "name": "amp_trunk"},
+                {
+                    "params": self.discriminator.trunk.parameters(),
+                    "weight_decay": amp_trunk_weight_decay,
+                    "name": "amp_trunk",
+                },
                 {
                     "params": self.discriminator.head.parameters(),
                     "weight_decay": amp_head_weight_decay,

@@ -1,4 +1,4 @@
-"""Startup randomizers and expert-frame reset for the Parkour dynamics context.
+"""Newton randomizers and expert-frame reset for the Parkour dynamics context.
 
 合并了原先的 ``dynamics.py``：足部摩擦、躯干质心、编码器偏移、相机外参随机化，
 以及从专家动作帧复位的 ``ResetFromExpertMotion``。
@@ -19,8 +19,6 @@ from isaaclab.managers import ManagerTermBase
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.math import sample_uniform, sample_uniform_from_ranges
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
@@ -65,21 +63,8 @@ class randomize_foot_friction(randomize_rigid_body_material):
         ids = torch.arange(env.num_envs, device=env.device)[slice(None) if env_ids is None else env_ids]
         if ids.numel() == 0:
             return
-        physics = env.sim.cfg.physics
-        if isinstance(physics, NewtonCfg):
-            values = self._set_newton_friction(ids, friction_range)
-        elif isinstance(physics, (PhysxCfg, OvPhysxCfg)):
-            buckets = self._impl.material_buckets[:, 0]
-            values = buckets[torch.randint(len(buckets), (ids.numel(),), device=buckets.device)]
-            if isinstance(physics, OvPhysxCfg):
-                self._set_ovphysx_friction(ids, values)
-            else:
-                self._set_physx_friction(ids, values)
-        else:
-            raise NotImplementedError(f"Shared foot friction is unavailable for {type(physics).__name__}")
-        env.parkour_foot_friction[ids] = values.to(env.device).unsqueeze(-1)
-
-    def _set_newton_friction(self, ids: torch.Tensor, limits: tuple[float, float]) -> torch.Tensor:
+        if not isinstance(env.sim.cfg.physics, NewtonCfg):
+            raise NotImplementedError("Parkour foot friction randomization requires Newton physics.")
         from newton import ModelFlags, ShapeFlags
         from newton.solvers import SolverKamino
 
@@ -93,46 +78,15 @@ class randomize_foot_friction(randomize_rigid_body_material):
         if not shapes.numel():
             raise ValueError("No collision shapes found for the asset's foot links.")
         if isinstance(physics._solver, SolverKamino):
-            # Kamino shares material groups across environments.
-            value = sample_uniform(*limits, (1,), friction.device)
+            value = sample_uniform(*friction_range, (1,), friction.device)
             friction[:, shapes] = value
-            self._env.parkour_foot_friction[:] = value
+            env.parkour_foot_friction[:] = value
             values = value.expand(ids.numel())
         else:
-            values = sample_uniform(*limits, (ids.numel(),), friction.device)
+            values = sample_uniform(*friction_range, (ids.numel(),), friction.device)
             friction[ids[:, None], shapes] = values[:, None]
         physics.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-        return values
-
-    def _set_physx_friction(self, ids: torch.Tensor, values: torch.Tensor) -> None:
-        impl = self._impl
-        view = self.asset.root_view
-        materials = wp.to_torch(view.get_material_properties())
-        rows = ids.to(materials.device)
-        values = values.to(materials.device)[:, None, None]
-        body_ids = impl._backend_body_ids
-        if body_ids is None:
-            materials[rows, :, :2] = values
-        else:
-            for body in body_ids:
-                start = sum(impl.num_shapes_per_body[:body])
-                end = start + impl.num_shapes_per_body[body]
-                materials[rows, start:end, :2] = values
-        indices = wp.from_torch(rows.to(torch.int32), dtype=wp.int32)
-        view.set_material_properties(wp.from_torch(materials, dtype=wp.float32), indices)
-
-    def _set_ovphysx_friction(self, ids: torch.Tensor, values: torch.Tensor) -> None:
-        impl = self._impl
-        view = impl._material_view
-        materials = wp.to_torch(view.get_attribute(impl._material_type))
-        rows_by_env = impl._material_rows_by_env[ids.cpu()].to(materials.device)
-        materials[rows_by_env.flatten(), :, :2] = values.to(materials.device).repeat_interleave(rows_by_env.shape[1])[
-            :, None, None
-        ]
-        indices = wp.from_torch(rows_by_env.flatten().to(torch.int32), dtype=wp.int32)
-        view.set_attribute(
-            impl._material_type, wp.from_torch(materials.contiguous(), dtype=wp.float32), indices=indices
-        )
+        env.parkour_foot_friction[ids] = values.to(env.device).unsqueeze(-1)
 
 
 def randomize_torso_com(

@@ -2,7 +2,8 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-No tasks are registered yet. Add task packages under `src/z_parkour/tasks` and register them with Gymnasium.
+The G1 23-DOF Parkour task trains a visual policy with AMP-PPO. The actor and critic receive proprioception, velocity
+commands, and depth images. The AMP discriminator compares simulated body motion with expert walking transitions.
 
 ## Installation
 
@@ -10,15 +11,14 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then crea
 environment uses the Newton backend and does not install Isaac Sim:
 
 ```bash
-./z_parkour.sh -i        # 安装并校验环境，转换 G1-23 walk 专家动作
+./z_parkour.sh -i        # 安装 AMP-PPO 并转换专家动作
 ./z_parkour.sh -l        # 列出已注册任务
 ```
 
-The script installs uv when it is missing, pulls the Git LFS assets, creates `.venv`, and runs
-`uv sync --locked`. After validating the environment, it converts the G1-23 walk clips to 50 FPS NPZ files in
-`src/z_parkour/tasks/parkour/config/g1_23/motions/`. Existing NPZ files are reused.
 uv installs the bundled AMP-enabled RSL-RL fork from `src/rsl_rl` as an editable dependency.
 
+The install script pulls the Git LFS assets, runs `uv sync --locked`, and converts the G1-23 walk clips to 50 FPS NPZ
+files in `src/z_parkour/tasks/parkour/config/g1_23/motions/`. AMP training and episode resets use those clips.
 Pass optional Isaac Lab extras to `uv sync` with commands like `./z_parkour.sh -i --extra isaacsim`.
 
 This project depends on the published Isaac Lab 3.0.0 wheel; no local Isaac Lab checkout is required.
@@ -42,13 +42,25 @@ The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs bo
 you can also select either independently. Commit `pyproject.toml` and `uv.lock` so collaborators use the same
 environment.
 
-## Run the tasks
-
-After registering a task, list it with:
+## Train and play Parkour
 
 ```bash
-uv run isaaclab list_envs --show_presets
+# Smoke test with a small batch
+uv run --locked isaaclab train --rl_library rsl_rl \
+  --task ZParkour-Parkour-PPO-G1-23DOF --num_envs 16 --max_iterations 1 \
+  env.scene.terrain.terrain_generator.num_rows=2 env.scene.terrain.terrain_generator.num_cols=10 \
+  physics.collision_cfg.max_triangle_pairs=250000 agent.algorithm.amp_replay_buffer_size=4096
+
+# Train with the configured defaults
+uv run --locked isaaclab train --rl_library rsl_rl \
+  --task ZParkour-Parkour-PPO-G1-23DOF
+
+# Play the latest checkpoint with the Viser visualizer
+uv run --locked isaaclab play --rl_library rsl_rl \
+  --task ZParkour-Parkour-PPO-G1-23DOF --num_envs 1 --viz viser
 ```
+
+Checkpoints are saved under `logs/rsl_rl/g1_23dof_parkour_amp_ppo/`.
 
 ## Project structure
 
@@ -75,7 +87,7 @@ large binary assets.
 Run the registration test and code-quality checks through the project environment:
 
 ```bash
-uv run pytest
+uv run --locked pytest
 uv run pre-commit run --all-files
 ```
 

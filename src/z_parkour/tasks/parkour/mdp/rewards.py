@@ -6,11 +6,31 @@ import torch
 
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
-from ..utils.foot_support import foothold_penalty, sole_sample_grid
-
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.managers import SceneEntityCfg
+
+
+def goal_progress(env: ManagerBasedRLEnv, command_name: str, speed_scale: float) -> torch.Tensor:
+    """Reward root velocity toward the active goal, normalized by the target travel speed."""
+    command = env.command_manager.get_term(command_name)
+    robot_data = env.scene[command.cfg.asset_name].data
+    root_pos = robot_data.root_link_pos_w.torch
+    goal_delta = command.goal_w[:, :2] - root_pos[:, :2]
+    goal_distance = goal_delta.norm(dim=-1)
+    goal_direction = goal_delta / goal_distance.unsqueeze(-1).clamp_min(1.0e-6)
+    velocity = robot_data.root_link_lin_vel_w.torch[:, :2]
+    progress = (velocity * goal_direction).sum(dim=-1) / speed_scale
+    walking = ~command.standing_requested
+    return progress.clamp(-1.0, 1.0) * walking
+
+
+def foot_impact(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: float) -> torch.Tensor:
+    """Penalize peak foot contact force above the threshold within one control step."""
+    force_history = env.scene.sensors[sensor_cfg.name].data.net_forces_w_history.torch
+    force_magnitudes = force_history[:, :, sensor_cfg.body_ids].norm(dim=-1)
+    peak_force = force_magnitudes.amax(dim=1)
+    return (peak_force - threshold).clamp_min(0.0).sum(dim=-1) / 100.0
 
 
 def foothold(
@@ -23,15 +43,37 @@ def foothold(
     sole_local_y_spacing: float,
     sole_local_z: float,
 ) -> torch.Tensor:
-    """Score the measured stance with TGI's terrain support penalty."""
+    """Sum geometric and smooth support penalties for contacting feet."""
     data = env.scene[foot_cfg.name].data
-    pos = data.body_link_pos_w.torch[:, foot_cfg.body_ids]
-    rot = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
-    forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
-    sole_points = sole_sample_grid(
-        pos, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
-    )
-    return foothold_penalty(pos, rot, forces.norm(dim=-1) > 1.0, sole_points, env.scene.terrain.get_height_map())
+    foot_pos_w = data.body_link_pos_w.torch[:, foot_cfg.body_ids]
+    foot_quat_w = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    contact = (contact_forces.norm(dim=-1) > 1.0).bool()
+    height_map = env.scene.terrain.get_height_map()
+
+    # Build the 5 × 3 sole grid and rotate it in yaw around the world-space sole center.
+    indices = torch.arange(5, device=foot_pos_w.device, dtype=foot_pos_w.dtype)
+    x = sole_local_x_start + sole_local_x_spacing * indices
+    y = sole_local_y_start + sole_local_y_spacing * indices[:3]
+    grid_x, grid_y = torch.meshgrid(x, y, indexing="ij")
+    sole_points = torch.stack((grid_x, grid_y, torch.full_like(grid_x, sole_local_z)), dim=-1).reshape(-1, 3)
+    center = (sole_points.amin(dim=0) + sole_points.amax(dim=0)) / 2
+    offsets = sole_points - center
+    center_w = foot_pos_w + quat_apply(foot_quat_w, center)
+    samples_xy = (center_w.unsqueeze(-2) + quat_apply(yaw_quat(foot_quat_w).unsqueeze(-2), offsets))[..., :2]
+
+    # Use nearest heights for the forward pass and bilinear heights for gradients.
+    query_xy = torch.cat((samples_xy, center_w[..., None, :2]), dim=-2)
+    heights, valid = height_map.query(query_xy)
+    nearest_heights, nearest_valid = height_map.query_nearest(query_xy)
+    relative_heights = (heights[..., :-1] - heights[..., -1:]).clamp(-1.0, 1.0)
+    relative_heights = torch.where(valid[..., :-1] & valid[..., -1:], relative_heights, 0.0)
+    nearest_relative_heights = (nearest_heights[..., :-1] - nearest_heights[..., -1:]).clamp(-1.0, 1.0)
+    relative_heights += (nearest_relative_heights - relative_heights).detach()
+    unsupported = torch.sigmoid((relative_heights.abs() - 0.03) / 0.01)
+    unsupported = torch.where(nearest_valid[..., :-1] & nearest_valid[..., -1:], unsupported, 1.0).mean(dim=-1)
+    unsupported_field = 1.0 - height_map.query_support(samples_xy).mean(dim=-1)
+    return (contact * (unsupported + unsupported_field)).sum(dim=-1)
 
 
 def foot_slip(
@@ -49,8 +91,8 @@ def foot_slip(
     sole_offset_w = quat_apply(foot_rotation, foot_velocity.new_tensor(sole_center_local))
     sole_velocity = foot_velocity + foot_angular_velocity.cross(sole_offset_w, dim=-1)
     speed_squared = sole_velocity[..., :2].square().sum(dim=-1)
-    forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
-    in_contact = forces.norm(dim=-1) > 1.0
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    in_contact = (contact_forces.norm(dim=-1) > 1.0).bool()
     walking = ~env.command_manager.get_term(command_name).standing_requested
     return (speed_squared * in_contact).sum(dim=-1) * walking
 
@@ -58,8 +100,8 @@ def foot_slip(
 def standing_foot_contact(env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
     """Count lifted feet while at the goal or under an explicit standing command."""
     stand = env.command_manager.get_term(command_name).standing_requested
-    forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
-    in_contact = forces.norm(dim=-1) > 1.0
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    in_contact = (contact_forces.norm(dim=-1) > 1.0).bool()
     return stand * (~in_contact).sum(dim=-1)
 
 

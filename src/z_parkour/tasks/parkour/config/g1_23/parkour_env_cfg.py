@@ -1,4 +1,4 @@
-"""Bind the G1 23-DOF asset, depth camera, state order, expert motions, and reward weights."""
+"""Bind the G1 23-DOF asset, depth camera, joint order, and reward weights."""
 
 import math
 from pathlib import Path
@@ -17,14 +17,14 @@ from z_parkour.assets.robots.g1_23 import (
 from z_parkour.tasks.parkour.parkour_env_cfg import ParkourEnvCfg
 
 MOTION_DIR = Path(__file__).resolve().parent / "motions"
+VISUAL_CONTROL_STRIDE = 5
 
 
 @configclass
 class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
-    """G1 23-DOF Parkour locomotion with generalized-coordinate observations."""
+    """G1 23-DOF Parkour with proprioception and depth observations."""
 
     joint_names = G1_23DOF_DOF_ORDER
-    amp_body_names = G1_23DOF_AMP_LINK_NAMES
     anchor_link_name = G1_23DOF_ANCHOR_LINK_NAME
     root_link_name = G1_23DOF_ROOT_LINK_NAME
     foot_links: list[str] = ["left_ankle_roll_link", "right_ankle_roll_link"]
@@ -34,7 +34,9 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         super().__post_init__()
 
         # ------------------------------scene------------------------------
-        self.scene.robot = G1_23DOF_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+        self.scene.robot = G1_23DOF_CFG.replace(
+            prim_path="{ENV_REGEX_NS}/Robot",
+        )
 
         self.scene.depth_camera = MultiMeshRayCasterCameraCfg(
             prim_path="{ENV_REGEX_NS}/Robot/torso_link",
@@ -42,14 +44,16 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
             mesh_prim_paths=[
                 self.scene.terrain.prim_path,
                 MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-                    prim_expr="{ENV_REGEX_NS}/Robot/(?!torso_link/)[^/]+/visuals", track_mesh_transforms=True
+                    prim_expr="{ENV_REGEX_NS}/Robot/(?!torso_link/)[^/]+/visuals",
+                    track_mesh_transforms=True,
                 ),
                 MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
                     prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/torso_link_23dof_rev_1_0",
                     track_mesh_transforms=True,
                 ),
                 MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-                    prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/logo_link", track_mesh_transforms=True
+                    prim_expr="{ENV_REGEX_NS}/Robot/torso_link/visuals/logo_link",
+                    track_mesh_transforms=True,
                 ),
             ],
             # D435 housing relative to torso_link, with +X forward and +Z up.
@@ -65,7 +69,8 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
                 horizontal_aperture=2 * math.tan(math.radians(87.0) / 2),
                 vertical_aperture=2 * math.tan(math.radians(58.0) / 2),
             ),
-            update_period=1.0 / 50.0,
+            # One new camera frame every five control steps gives 10 Hz visual input.
+            update_period=self.sim.dt * self.decimation * VISUAL_CONTROL_STRIDE,
             data_types=["distance_to_image_plane"],
             max_distance=3.0,
             depth_clipping_behavior="max",
@@ -78,12 +83,21 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         # ------------------------------observations------------------------------
         self.observations.actor.joint_pos.params["asset_cfg"].joint_names = self.joint_names
         self.observations.actor.joint_vel.params["asset_cfg"].joint_names = self.joint_names
-        wm = self.observations.world_model
-        wm.state.params["asset_cfg"].joint_names = self.joint_names
-        wm.foot_contact.params["sensor_cfg"].body_names = self.foot_links
-        wm.foot_contact_force.params["sensor_cfg"].body_names = self.foot_links
+        self.observations.critic.joint_pos_rel.params["asset_cfg"].joint_names = self.joint_names
+        self.observations.critic.joint_vel_rel.params["asset_cfg"].joint_names = self.joint_names
+        self.observations.critic.body_pos_b.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.observations.critic.body_pos_b.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
+        self.observations.critic.body_ori_b.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.observations.critic.body_ori_b.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
+        for term_name in ("body_pos_b", "body_ori_b", "body_lin_vel_b", "body_ang_vel_b"):
+            term = getattr(self.observations.amp, term_name)
+            term.params["anchor_cfg"].body_names = [self.anchor_link_name]
+            term.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
 
         # ------------------------------rewards------------------------------
+        self.rewards.progress.weight = 1.0
+        self.rewards.foot_impact.weight = -1.0
+        self.rewards.foot_impact.params["sensor_cfg"].body_names = self.foot_links
         self.rewards.foothold.weight = -3.0
         self.rewards.foothold.params["foot_cfg"].body_names = self.foot_links
         self.rewards.foothold.params["sensor_cfg"].body_names = self.foot_links

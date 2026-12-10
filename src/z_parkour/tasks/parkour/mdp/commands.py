@@ -20,57 +20,11 @@ if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 
-def velocity_command_from_goal(
-    offset_b: torch.Tensor, forward_limit: torch.Tensor, yaw_limit: float | torch.Tensor, cfg: ParkourGoalCommandCfg
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Convert a yaw-frame goal offset to a velocity command and standing flag."""
-    x, y = offset_b[..., :2].unbind(dim=-1)
-    distance = offset_b[..., :2].norm(dim=-1)
-    standing = (forward_limit == 0) | (distance <= cfg.waypoint_radius)
-    approach_scale = (distance / cfg.slowdown_distance).clamp(max=1.0)
-    forward = (cfg.velocity_gain * x).clamp_min(0).minimum(forward_limit * approach_scale)
-    lateral = (cfg.velocity_gain * y).clamp(-cfg.max_lateral_speed, cfg.max_lateral_speed)
-    yaw_rate = (cfg.heading_gain * torch.atan2(y, x)).clamp(-yaw_limit, yaw_limit)
-    command = torch.stack((forward, lateral, yaw_rate), dim=-1)
-    return command.masked_fill(standing.unsqueeze(-1), 0.0), standing
-
-
-def sample_parkour_goal(
-    root_pos: torch.Tensor,
-    root_quat: torch.Tensor,
-    candidates_w: torch.Tensor,
-    first: torch.Tensor,
-    cfg: ParkourGoalCommandCfg,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Draw a tile target, forward speed, standing flag and deadline."""
-    distances = (candidates_w[..., :2] - root_pos[:, None, :2]).norm(dim=-1)
-    min_distance = torch.where(first, 2.0, 2.5).unsqueeze(1)
-    reachable = distances <= 7.0
-    preferred = reachable & (distances >= min_distance)
-    weights = torch.where(preferred.any(dim=1, keepdim=True), preferred, reachable)
-    weights = weights | ~weights.any(dim=1, keepdim=True)
-    indices = torch.multinomial(weights.float(), num_samples=1)
-    goal_w = candidates_w.gather(1, indices.unsqueeze(-1).expand(-1, -1, 3)).squeeze(1)
-    forward_limit = root_pos.new_empty(len(root_pos)).uniform_(*cfg.forward_speed_range)
-    standing = torch.rand_like(forward_limit) < cfg.rel_standing_envs
-    offset_b = goal_offset_b(root_pos, root_quat, goal_w[:, :2])
-    travel_s = offset_b[:, :2].norm(dim=-1) / forward_limit
-    turn_s = torch.atan2(offset_b[:, 1], offset_b[:, 0]).abs() / cfg.max_yaw_rate
-    return goal_w, forward_limit, standing, 2.0 + 1.5 * (travel_s + turn_s)
-
-
 def goal_offset_b(root_pos: torch.Tensor, root_quat: torch.Tensor, goal_xy: torch.Tensor) -> torch.Tensor:
     """Return the planar offset to the target in the root yaw frame."""
     delta_xy = goal_xy - root_pos[..., :2]
     offset_w = torch.cat((delta_xy, torch.zeros_like(delta_xy[..., :1])), dim=-1)
     return quat_apply_inverse(yaw_quat(root_quat), offset_w)
-
-
-def goal_resample_mask(
-    hold_steps: torch.Tensor, remaining: torch.Tensor, dt: float, cfg: ParkourGoalCommandCfg
-) -> torch.Tensor:
-    """Replace goals after cumulative dwell or the deadline and its grace period."""
-    return (hold_steps >= ceil(cfg.goal_hold_s / dt)) | (remaining < -cfg.goal_hold_s)
 
 
 class ParkourGoalCommand(CommandTerm):
@@ -129,13 +83,23 @@ class ParkourGoalCommand(CommandTerm):
         columns = self.terrain.terrain_types[env_ids]
         robot = self.robot.data
         first = self.command_counter[env_ids] == 0
-        goal, speed, standing, deadline = sample_parkour_goal(
-            robot.root_link_pos_w.torch[env_ids],
-            robot.root_link_quat_w.torch[env_ids],
-            self.candidate_goals_w[levels, columns],
-            first,
-            self.cfg,
-        )
+        root_pos = robot.root_link_pos_w.torch[env_ids]
+        root_quat = robot.root_link_quat_w.torch[env_ids]
+        candidates = self.candidate_goals_w[levels, columns]
+        distances = (candidates[..., :2] - root_pos[:, None, :2]).norm(dim=-1)
+        min_distance = torch.where(first, 2.0, 2.5).unsqueeze(1)
+        reachable = distances <= 7.0
+        preferred = reachable & (distances >= min_distance)
+        weights = torch.where(preferred.any(dim=1, keepdim=True), preferred, reachable)
+        weights = weights | ~weights.any(dim=1, keepdim=True)
+        indices = torch.multinomial(weights.float(), num_samples=1)
+        goal = candidates.gather(1, indices.unsqueeze(-1).expand(-1, -1, 3)).squeeze(1)
+        speed = root_pos.new_empty(len(root_pos)).uniform_(*self.cfg.forward_speed_range)
+        standing = torch.rand_like(speed) < self.cfg.rel_standing_envs
+        offset_b = goal_offset_b(root_pos, root_quat, goal[:, :2])
+        travel_s = offset_b[:, :2].norm(dim=-1) / speed
+        turn_s = torch.atan2(offset_b[:, 1], offset_b[:, 0]).abs() / self.cfg.max_yaw_rate
+        deadline = 2.0 + 1.5 * (travel_s + turn_s)
         self._goal_w[env_ids] = goal
         self._forward_speed_limit[env_ids] = speed
         self._is_standing_env[env_ids] = standing
@@ -170,38 +134,31 @@ class ParkourGoalCommand(CommandTerm):
         self.first_goal_reached |= reached
         self._hold_steps += (at_goal & (self._env.common_step_counter > self._goal_start_step)).long()
         self.time_left[:] = remaining.clamp_min(0)
-        self._resample(goal_resample_mask(self._hold_steps, remaining, dt, self.cfg).nonzero().flatten())
+        resample = (self._hold_steps >= ceil(self.cfg.goal_hold_s / dt)) | (remaining < -self.cfg.goal_hold_s)
+        self._resample(resample.nonzero().flatten())
         self._update_command()
 
-    def _goal_offset_b(self, env_ids):
+    def _update_command(self, env_ids: Sequence[int] | slice = slice(None)) -> None:
         robot_data = self.robot.data
-        return goal_offset_b(
+        offset_b = goal_offset_b(
             robot_data.root_link_pos_w.torch[env_ids],
             robot_data.root_link_quat_w.torch[env_ids],
             self.goal_w[env_ids, :2],
         )
-
-    def goal_record(self) -> torch.Tensor:
-        """World-frame goal, speed limits, and the goal clock, which the imagination advances itself.
-
-        Layout: target world XY, forward and yaw limits, elapsed and allotted
-        seconds, and accumulated dwell steps. A zero forward limit denotes standing.
-        """
-        elapsed = (self._env.common_step_counter - self._goal_start_step) * self._env.step_dt
-        yaw_limit = self._forward_speed_limit.new_full(self._forward_speed_limit.shape, self.cfg.max_yaw_rate)
-        limits = torch.stack((self._forward_speed_limit, yaw_limit), dim=-1)
-        limits[self._is_standing_env, 0] = 0.0
-        clock = torch.stack((elapsed, self.goal_deadline, self._hold_steps), dim=-1)
-        return torch.cat((self._goal_w[:, :2], limits, clock), dim=-1)
-
-    def _update_command(self, env_ids: Sequence[int] | slice = slice(None)) -> None:
-        offset_b = self._goal_offset_b(env_ids)
         forward_limit = self._forward_speed_limit[env_ids].masked_fill(self._is_standing_env[env_ids], 0.0)
-        command, _ = velocity_command_from_goal(offset_b, forward_limit, self.cfg.max_yaw_rate, self.cfg)
-        self._command[env_ids] = command
+        x, y = offset_b[..., :2].unbind(dim=-1)
+        distance = offset_b[..., :2].norm(dim=-1)
+        standing = (forward_limit == 0) | (distance <= self.cfg.waypoint_radius)
+        approach_scale = (distance / self.cfg.slowdown_distance).clamp(max=1.0)
+        forward = (self.cfg.velocity_gain * x).clamp_min(0).minimum(forward_limit * approach_scale)
+        lateral = (self.cfg.velocity_gain * y).clamp(-self.cfg.max_lateral_speed, self.cfg.max_lateral_speed)
+        yaw_rate = (self.cfg.heading_gain * torch.atan2(y, x)).clamp(-self.cfg.max_yaw_rate, self.cfg.max_yaw_rate)
+        self._command[env_ids] = torch.stack((forward, lateral, yaw_rate), dim=-1).masked_fill(
+            standing.unsqueeze(-1), 0.0
+        )
 
     def _update_metrics(self) -> None:
-        """累计每步速度跟踪误差；回合结束时在 ``reset`` 中取平均并写入 ``metrics``。"""
+        """Accumulate tracking errors until the command term is reset."""
         error_xy = torch.linalg.norm(self.command[:, :2] - self.robot.data.root_link_lin_vel_b.torch[:, :2], dim=-1)
         error_yaw = torch.abs(self.command[:, 2] - self.robot.data.root_link_ang_vel_b.torch[:, 2])
         self._error_xy_sum += error_xy

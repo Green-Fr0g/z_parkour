@@ -13,7 +13,6 @@ from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
 from z_parkour.tasks.parkour.mdp.rewards import foothold
 from z_parkour.tasks.parkour.parkour_env_cfg import TerminationsCfg
 from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
-from z_parkour.tasks.parkour.utils.foot_support import unsupported_sole_fraction
 
 
 class Scene(dict):
@@ -50,10 +49,20 @@ def test_foothold_reward_accounts_for_unsupported_sole():
 
     # Two of the five sample columns straddle the lower side of the edge.
     xy = torch.cartesian_prod(torch.tensor([-0.08, -0.03, 0.02, 0.07, 0.12]), torch.tensor([-0.04, 0.0, 0.04]))
-    expected_geometry = (2 + 3 * torch.tensor(-3.0).sigmoid()) / 5
-    geometry = unsupported_sole_fraction(xy, positions.detach()[0, 0, :2], height_map.query, height_map.query_nearest)
-    torch.testing.assert_close(geometry, expected_geometry)
-    torch.testing.assert_close(measured, (expected_geometry + 1 - height_map.query_support(xy).mean()).unsqueeze(0))
+    query_xy = torch.cat((xy, positions.detach()[0, 0, None, :2]), dim=0)
+    heights_xy, valid_xy = height_map.query(query_xy)
+    nearest_xy, nearest_valid_xy = height_map.query_nearest(query_xy)
+    relative = (heights_xy[:-1] - heights_xy[-1]).clamp(-1.0, 1.0)
+    relative = torch.where(valid_xy[:-1] & valid_xy[-1], relative, 0.0)
+    nearest_relative = (nearest_xy[:-1] - nearest_xy[-1]).clamp(-1.0, 1.0)
+    relative += (nearest_relative - relative).detach()
+    geometry = torch.where(
+        nearest_valid_xy[:-1] & nearest_valid_xy[-1],
+        torch.sigmoid((relative.abs() - 0.03) / 0.01),
+        1.0,
+    ).mean()
+    expected = geometry + 1 - height_map.query_support(xy).mean()
+    torch.testing.assert_close(measured, expected.unsqueeze(0))
     torch.testing.assert_close(height_map.query_support(positions.detach()[0, 1, :2]), torch.tensor(1.0))
 
 
@@ -135,22 +144,6 @@ def setup_env():
     cmd.reset()
     env.command_manager = SimpleNamespace(get_term=lambda name: cmd)
     return env, cmd
-
-
-def test_goal_record_tracks_world_target_and_clock(setup_env):
-    env, cmd = setup_env
-    cmd.goal_w[0, :2] = torch.tensor([8.0, -2.0])
-    cmd.goal_deadline[0] = 20.0
-    cmd._goal_start_step[0] = 90
-    cmd._hold_steps[0] = 4
-    env.common_step_counter = 100
-    record = cmd.goal_record()[0]
-    # World-frame target, speed limits, elapsed and allotted seconds.
-    assert record.tolist() == pytest.approx([8.0, -2.0, 0.6, 1.0, 0.2, 20.0, 4.0])
-    # A standing environment commands no forward speed but keeps its target and clock.
-    cmd._is_standing_env[0] = True
-    assert cmd.goal_record()[0, 2].item() == 0.0
-    assert cmd.goal_record()[0, 4].item() == pytest.approx(0.2)
 
 
 def test_turn_deadline_and_dwell(setup_env):

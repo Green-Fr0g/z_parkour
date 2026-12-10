@@ -1,7 +1,7 @@
 """Shared manager-based Parkour environment (robot-agnostic).
 
 The robot-specific subclasses in ``config/<robot>/`` bind the asset, the ordered
-joints/links, the depth camera, the expert motion directory, and the reward weights.
+joints/links, the depth camera, and the reward weights.
 """
 
 import math
@@ -22,6 +22,7 @@ from isaaclab.sensors import ContactSensorCfg, MultiMeshRayCasterCameraCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
 from . import mdp
 from .terrains.importer import ParkourTerrainImporter
@@ -52,13 +53,8 @@ class SceneCfg(InteractiveSceneCfg):
     )
     robot: ArticulationCfg = MISSING
     depth_camera: MultiMeshRayCasterCameraCfg = MISSING
-    # The world-model force labels average the physics substeps of one control step, so the contact history
-    # must advance on every substep instead of once per control step. ``history_length`` is set to the
-    # decimation in ``__post_init__``. A zero update period refreshes the sensor on every substep; the other
-    # sensors (the depth camera at 50 Hz) keep their own periods and refresh once per control step.
     contact_forces = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*",
-        history_length=4,
         update_period=0.0,
     )
     lazy_sensor_update: bool = False
@@ -162,102 +158,120 @@ class EventsCfg:
 
 @configclass
 class ObservationsCfg:
-    """Proprioception, goal, world-model labels, and vision."""
+    """Proprioception, velocity commands, depth images, terrain heights, and AMP motion features."""
 
     @configclass
     class ActorCfg(ObsGroup):
         """Proprioception in policy joint order."""
 
-        projected_gravity = ObsTerm(func=mdp.projected_gravity)
-        base_ang_vel = ObsTerm(func=mdp.base_ang_vel)
-        joint_pos = ObsTerm(
-            func=mdp.biased_joint_pos_rel,
-            params={
-                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
-            },
+        projected_gravity = ObsTerm(
+            func=mdp.projected_gravity,
+            noise=Unoise(n_min=-0.05, n_max=0.05),
         )
-        joint_vel = ObsTerm(
-            func=mdp.joint_vel_rel,
-            params={
-                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
-            },
+        base_ang_vel = ObsTerm(
+            func=mdp.base_ang_vel,
+            scale=0.2,
+            noise=Unoise(n_min=-0.2, n_max=0.2),
         )
-        actions = ObsTerm(func=mdp.last_action)
-
-        def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = True
-
-    @configclass
-    class GoalCfg(ObsGroup):
-        """Velocity goal for the policy and the world-frame goal record for imagination.
-
-        The body-frame goal and the remaining time are projections of ``record`` by the current pose, so
-        they are recomputed by whoever consumes them instead of being observed separately.
-        """
-
         velocity = ObsTerm(
             func=mdp.generated_commands,
             params={
                 "command_name": "base_velocity",
             },
         )
-        record = ObsTerm(
-            func=mdp.parkour_goal_record,
+        joint_pos = ObsTerm(
+            func=mdp.biased_joint_pos_rel,
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            },
+            noise=Unoise(n_min=-0.01, n_max=0.01),
+        )
+        joint_vel = ObsTerm(
+            func=mdp.joint_vel_rel,
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            },
+            scale=0.05,
+            noise=Unoise(n_min=-1.5, n_max=1.5),
+        )
+        actions = ObsTerm(
+            func=mdp.last_action,
+        )
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = True
+            self.concatenate_terms = True
+
+    @configclass
+    class CriticCfg(ObsGroup):
+        base_lin_vel = ObsTerm(
+            func=mdp.base_lin_vel,
+        )
+        base_ang_vel = ObsTerm(
+            func=mdp.base_ang_vel,
+            scale=0.2,
+        )
+        projected_gravity = ObsTerm(
+            func=mdp.projected_gravity,
+        )
+        velocity_commands = ObsTerm(
+            func=mdp.generated_commands,
             params={
                 "command_name": "base_velocity",
             },
         )
-
-        def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = False
-
-    @configclass
-    class WorldModelCfg(ObsGroup):
-        """Simulator state plus the world model's foot contact and force labels.
-
-        Terrain features and the simulation context are not observed: the height map is queried from
-        ``state`` and the randomized dynamics live on the environment.
-        """
-
-        state = ObsTerm(
-            func=mdp.gencoord_state,
-            params={"asset_cfg": SceneEntityCfg("robot", preserve_order=True)},
-        )
-        foot_contact = ObsTerm(
-            func=mdp.foot_contact,
-            params={"sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True)},
-        )
-        # Averaged over the decimation substeps; the default is replaced by the decimation in ``__post_init__``.
-        foot_contact_force = ObsTerm(
-            func=mdp.foot_contact_force,
+        joint_pos_rel = ObsTerm(
+            func=mdp.joint_pos_rel,
             params={
-                "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-                "history_length": 4,
+                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            },
+        )
+        joint_vel_rel = ObsTerm(
+            func=mdp.joint_vel_rel,
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            },
+            scale=0.05,
+        )
+        last_action = ObsTerm(
+            func=mdp.last_action,
+        )
+        body_pos_b = ObsTerm(
+            func=mdp.robot_body_pos_b,
+            params={
+                "anchor_cfg": SceneEntityCfg("robot", preserve_order=True),
+                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
+            },
+        )
+        body_ori_b = ObsTerm(
+            func=mdp.robot_body_ori_b,
+            params={
+                "anchor_cfg": SceneEntityCfg("robot", preserve_order=True),
+                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
+            },
+        )
+        terrain_height = ObsTerm(
+            func=mdp.terrain_height_grid,
+            params={
+                "asset_cfg": SceneEntityCfg("robot"),
+                "grid_size": (17, 11),
+                "grid_spacing": 0.1,
+                "nominal_height": 0.6,
             },
         )
 
         def __post_init__(self) -> None:
             self.enable_corruption = False
-            self.concatenate_terms = False
+            self.concatenate_terms = True
 
     @configclass
     class VisionCfg(ObsGroup):
-        """Cropped single-channel depth normalized to [0, 1]."""
-
-        depth_clean = ObsTerm(
-            func=mdp.DepthImage,
+        depth = ObsTerm(
+            func=mdp.HiwDepthImage,
             params={
                 "sensor_cfg": SceneEntityCfg("depth_camera"),
                 "crop": (9, 9, 14, 14),
                 "depth_range": (0.3, 2.0),
-            },
-        )
-        depth = depth_clean.replace(
-            func=mdp.HiwDepthImage,
-            params={
-                **depth_clean.params,
                 "noise_std": 0.01,
                 "patch_hw": (3, 5),
                 "patch_probability": 0.1,
@@ -266,22 +280,79 @@ class ObservationsCfg:
                 "dropout_probability": 0.01,
                 "dropout_mean": 0.5,
                 "dropout_std": 0.2,
+                "frames": 5,
+                "stride": 1,
+            },
+            delay_min_lag=0,
+            delay_max_lag=5,
+        )
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = True
+            self.concatenate_terms = True
+
+    @configclass
+    class AmpCfg(ObsGroup):
+        # Keep the term order aligned with RSL-RL's AMPLoader.
+        body_pos_b = ObsTerm(
+            func=mdp.robot_body_pos_b,
+            params={
+                "anchor_cfg": SceneEntityCfg("robot"),
+                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
+            },
+        )
+        body_ori_b = ObsTerm(
+            func=mdp.robot_body_ori_b,
+            params={
+                "anchor_cfg": SceneEntityCfg("robot"),
+                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
+            },
+        )
+        body_lin_vel_b = ObsTerm(
+            func=mdp.robot_body_lin_vel_b,
+            params={
+                "anchor_cfg": SceneEntityCfg("robot"),
+                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
+            },
+        )
+        body_ang_vel_b = ObsTerm(
+            func=mdp.robot_body_ang_vel_b,
+            params={
+                "anchor_cfg": SceneEntityCfg("robot"),
+                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
             },
         )
 
         def __post_init__(self) -> None:
-            self.concatenate_terms = False
+            self.enable_corruption = False
+            self.concatenate_terms = True
 
     actor: ActorCfg = ActorCfg()
-    goal: GoalCfg = GoalCfg()
-    world_model: WorldModelCfg = WorldModelCfg()
+    critic: CriticCfg = CriticCfg()
     vision: VisionCfg = VisionCfg()
+    amp: AmpCfg = AmpCfg()
 
 
 @configclass
 class RewardsCfg:
-    """Velocity tracking and regularization terms available to the world model."""
+    """Goal progress, foot contact, velocity tracking, and regularization rewards."""
 
+    progress = RewTerm(
+        func=mdp.goal_progress,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "speed_scale": 1.0,
+        },
+    )
+    foot_impact = RewTerm(
+        func=mdp.foot_impact,
+        weight=0.0,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "threshold": 450.0,
+        },
+    )
     foothold = RewTerm(
         func=mdp.foothold,
         weight=0.0,
@@ -372,14 +443,14 @@ class TerminationsCfg:
             "limit_angle": math.radians(40.0),
         },
     )
-    fallen_into_gap = DoneTerm(
-        func=mdp.fallen_into_gap,
-        time_out=False,
-        params={
-            "asset_cfg": SceneEntityCfg("robot"),
-            "min_hole_clearance": 0.3,
-        },
-    )
+    # fallen_into_gap = DoneTerm(
+    #     func=mdp.fallen_into_gap,
+    #     time_out=False,
+    #     params={
+    #         "asset_cfg": SceneEntityCfg("robot"),
+    #         "min_hole_clearance": 0.3,
+    #     },
+    # )
 
 
 @configclass
@@ -399,10 +470,12 @@ class CurriculumCfg:
 
 @configclass
 class ParkourEnvCfg(ManagerBasedRLEnvCfg):
-    """Parkour depth-visual locomotion with a generalized-coordinate world-model state."""
+    """Depth-visual Parkour locomotion."""
 
-    foot_links: list[str] = MISSING
-    scene: SceneCfg = SceneCfg(num_envs=4096, env_spacing=2.5)
+    scene: SceneCfg = SceneCfg(
+        num_envs=4096,
+        env_spacing=2.5,
+    )
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
     observations: ObservationsCfg = ObservationsCfg()
@@ -419,9 +492,7 @@ class ParkourEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.physics = mdp.ComplexPhysicsCfg()
         self.sim.physics_material = self.scene.terrain.physics_material
-        # One history entry per physics substep, so the mean spans exactly one control step.
         self.scene.contact_forces.history_length = self.decimation
-        self.observations.world_model.foot_contact_force.params["history_length"] = self.decimation
         self.viewer.eye = (1.5, 1.5, 1.5)
         self.viewer.origin_type = "asset_root"
         self.viewer.asset_name = "robot"
@@ -432,5 +503,9 @@ class ParkourEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.num_envs = 20
         self.curriculum.terrain_levels = None
         self.events.foot_friction.params["friction_range"] = (0.75, 0.75)
-        self.events.base_com.params["com_range"] = {"x": (0.0, 0.0), "y": (0.0, 0.0), "z": (0.0, 0.0)}
+        self.events.base_com.params["com_range"] = {
+            "x": (0.0, 0.0),
+            "y": (0.0, 0.0),
+            "z": (0.0, 0.0),
+        }
         self.events.encoder_bias.params["bias_range"] = (0.0, 0.0)
