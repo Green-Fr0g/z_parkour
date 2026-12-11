@@ -33,6 +33,33 @@ def foot_impact(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: f
     return (peak_force - threshold).clamp_min(0.0).sum(dim=-1) / 100.0
 
 
+def feet_flat_ori(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg,
+    sensor_cfg: SceneEntityCfg,
+    threshold: float,
+) -> torch.Tensor:
+    """Penalize roll and pitch of feet while their contact forces exceed the threshold."""
+    data = env.scene[asset_cfg.name].data
+    foot_quat_w = data.body_link_quat_w.torch[:, asset_cfg.body_ids]
+    gravity_w = torch.zeros_like(foot_quat_w[..., :3])
+    gravity_w[..., 2] = -1.0
+    projected_gravity = quat_apply_inverse(foot_quat_w, gravity_w)
+    tilt = projected_gravity[..., :2].square().sum(dim=-1).sqrt()
+
+    force_history = env.scene.sensors[sensor_cfg.name].data.net_forces_w_history.torch
+    peak_force = force_history[:, :, sensor_cfg.body_ids].norm(dim=-1).amax(dim=1)
+    in_contact = peak_force > threshold
+    return (tilt * in_contact).sum(dim=-1)
+
+
+def undesired_contacts(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: float) -> torch.Tensor:
+    """Count selected non-foot links whose contact force exceeds the threshold."""
+    force_history = env.scene.sensors[sensor_cfg.name].data.net_forces_w_history.torch
+    peak_force = force_history[:, :, sensor_cfg.body_ids].norm(dim=-1).amax(dim=1)
+    return (peak_force > threshold).sum(dim=-1)
+
+
 def foothold(
     env: ManagerBasedRLEnv,
     foot_cfg: SceneEntityCfg,

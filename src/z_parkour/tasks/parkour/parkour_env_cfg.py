@@ -353,6 +353,23 @@ class RewardsCfg:
             "threshold": 450.0,
         },
     )
+    feet_flat_ori = RewTerm(
+        func=mdp.feet_flat_ori,
+        weight=0.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "threshold": 1.0,
+        },
+    )
+    undesired_contacts = RewTerm(
+        func=mdp.undesired_contacts,
+        weight=0.0,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces"),
+            "threshold": 1.0,
+        },
+    )
     foothold = RewTerm(
         func=mdp.foothold,
         weight=0.0,

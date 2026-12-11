@@ -98,6 +98,11 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.progress.weight = 1.0
         self.rewards.foot_impact.weight = -1.0
         self.rewards.foot_impact.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.feet_flat_ori.weight = -0.4
+        self.rewards.feet_flat_ori.params["asset_cfg"].body_names = self.foot_links
+        self.rewards.feet_flat_ori.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.undesired_contacts.weight = -1.0
+        self.rewards.undesired_contacts.params["sensor_cfg"].body_names = "(?!.*_ankle_roll_link).*"
         self.rewards.foothold.weight = -3.0
         self.rewards.foothold.params["foot_cfg"].body_names = self.foot_links
         self.rewards.foothold.params["sensor_cfg"].body_names = self.foot_links

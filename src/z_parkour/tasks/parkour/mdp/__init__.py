@@ -41,6 +41,7 @@ from .observations import (
 from .physics import ComplexPhysicsCfg
 from .rewards import (
     body_ang_vel_xy_l2,
+    feet_flat_ori,
     foot_impact,
     foot_slip,
     foothold,
@@ -48,5 +49,6 @@ from .rewards import (
     standing_foot_contact,
     track_anchor_angular_velocity,
     track_anchor_lin_vel_xy,
+    undesired_contacts,
 )
 from .terminations import fallen_into_gap
