@@ -9,8 +9,6 @@ from z_parkour.tasks.parkour.rl_cfg import RslRlAMPPpoAlgorithmCfg
 
 from ..parkour_env_cfg import MOTION_DIR
 
-DEPTH_ENCODER_CFG = 
-
 
 @configclass
 class G1_23DOFParkourPPORunnerCfg(RslRlOnPolicyRunnerCfg):
@@ -23,7 +21,7 @@ class G1_23DOFParkourPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     experiment_name = "g1_23dof_parkour_amp_ppo"
     obs_groups = {"actor": ["actor", "vision"], "critic": ["critic"]}
     actor = RslRlCNNModelCfg(
-        hidden_dims=[512, 256, 128],
+        hidden_dims=[1024, 512, 256],
         activation="elu",
         obs_normalization=True,
         cnn_cfg=RslRlCNNModelCfg.CNNCfg(

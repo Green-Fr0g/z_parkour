@@ -76,7 +76,7 @@ class CommandsCfg:
         rel_standing_envs=0.02,
         debug_vis=False,
         waypoint_radius=0.30,
-        forward_speed_range=(0.45, 1.00),
+        forward_speed_range=(0.45, 0.80),
         slowdown_distance=1.0,
         velocity_gain=2.0,
         heading_gain=2.0,
@@ -487,7 +487,7 @@ class ParkourEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self) -> None:
         self.compute_final_obs = True
         self.decimation = 4
-        self.episode_length_s = 20.0
+        self.episode_length_s = 15.0
         self.sim.dt = 0.005
         self.sim.render_interval = self.decimation
         self.sim.physics = mdp.ComplexPhysicsCfg()
