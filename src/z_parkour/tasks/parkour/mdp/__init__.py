@@ -46,6 +46,7 @@ from .rewards import (
     foot_slip,
     foothold,
     goal_progress,
+    overspeed,
     standing_foot_contact,
     track_anchor_angular_velocity,
     track_anchor_lin_vel_xy,

@@ -143,6 +143,21 @@ def track_anchor_lin_vel_xy(
     return torch.exp(-(velocity_b[:, :2] - target).square().sum(dim=-1) / std**2)
 
 
+def overspeed(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    anchor_cfg: SceneEntityCfg,
+    speed_margin: float,
+    saturation_range: float,
+) -> torch.Tensor:
+    """Penalize planar torso speed above the current command with a capped linear ramp."""
+    data = env.scene[anchor_cfg.name].data
+    planar_speed = data.body_link_lin_vel_w.torch[:, anchor_cfg.body_ids[0], :2].norm(dim=-1)
+    commanded_speed = env.command_manager.get_command(command_name)[:, :2].norm(dim=-1)
+    excess_speed = planar_speed - commanded_speed - speed_margin
+    return (excess_speed / saturation_range).clamp(0.0, 1.0)
+
+
 def track_anchor_angular_velocity(
     env: ManagerBasedRLEnv, command_name: str, anchor_cfg: SceneEntityCfg, std: float
 ) -> torch.Tensor:

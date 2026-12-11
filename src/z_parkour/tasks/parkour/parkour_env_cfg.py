@@ -404,6 +404,16 @@ class RewardsCfg:
             "anchor_cfg": SceneEntityCfg("robot"),
         },
     )
+    overspeed = RewTerm(
+        func=mdp.overspeed,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "anchor_cfg": SceneEntityCfg("robot"),
+            "speed_margin": 0.10,
+            "saturation_range": 0.40,
+        },
+    )
     track_ang_vel_z = RewTerm(
         func=mdp.track_anchor_angular_velocity,
         weight=0.0,
