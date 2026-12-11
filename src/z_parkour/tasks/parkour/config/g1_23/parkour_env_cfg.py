@@ -122,6 +122,9 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.overspeed.weight = -1.0
         self.rewards.track_ang_vel_z.weight = 1.0
         self.rewards.body_ang_vel_xy_l2.weight = 0.5
+        self.rewards.dof_vel_l2.weight = -1.0e-4
+        self.rewards.dof_torques_l2.weight = -1.5e-7
+        self.rewards.dof_torques_l2.params["asset_cfg"].joint_names = [".*_hip_.*", ".*_knee_joint", ".*_ankle_.*"]
         self.rewards.joint_acc_l2.weight = -2.5e-7
         self.rewards.joint_pos_limits.weight = -10.0
         self.rewards.action_rate_l2.weight = -0.01

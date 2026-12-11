@@ -431,6 +431,20 @@ class RewardsCfg:
             "body_cfg": SceneEntityCfg("robot"),
         },
     )
+    dof_vel_l2 = RewTerm(
+        func=mdp.joint_vel_l2,
+        weight=0.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"]),
+        },
+    )
+    dof_torques_l2 = RewTerm(
+        func=mdp.joint_torques_l2,
+        weight=0.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot"),
+        },
+    )
     joint_acc_l2 = RewTerm(
         func=mdp.joint_acc_l2,
         weight=0.0,

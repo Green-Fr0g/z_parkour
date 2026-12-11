@@ -9,6 +9,8 @@ from isaaclab.envs.mdp import (
     joint_acc_l2,
     joint_pos_limits,
     joint_pos_rel,
+    joint_torques_l2,
+    joint_vel_l2,
     joint_vel_rel,
     last_action,
     projected_gravity,
