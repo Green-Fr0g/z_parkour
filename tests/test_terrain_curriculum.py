@@ -10,13 +10,29 @@ from isaaclab.managers import TerminationManager
 
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
-from z_parkour.tasks.parkour.mdp.rewards import foothold
+from z_parkour.tasks.parkour.mdp.rewards import feet_stumble, foothold
 from z_parkour.tasks.parkour.parkour_env_cfg import RewardsCfg, TerminationsCfg
 from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
 
 class Scene(dict):
     pass
+
+
+def test_feet_stumble_penalizes_horizontal_impacts_only():
+    forces = torch.zeros(2, 2, 2, 3)
+    forces[0, 0, 0] = torch.tensor([401.0, 0.0, 100.0])
+    forces[0, 1, 1] = torch.tensor([20.0, 0.0, 100.0])
+    forces[1, 0, 0] = torch.tensor([400.0, 0.0, 100.0])
+    forces[1, 1, 1] = torch.tensor([0.0, 0.0, 200.0])
+    sensor_data = SimpleNamespace(net_forces_w_history=SimpleNamespace(torch=forces))
+    contact_sensor = SimpleNamespace(data=sensor_data)
+    env = SimpleNamespace(scene=SimpleNamespace(sensors={"contact": contact_sensor}))
+    sensor_cfg = SimpleNamespace(name="contact", body_ids=[0, 1])
+
+    measured = feet_stumble(env, sensor_cfg, horizontal_to_vertical_ratio=4.0)
+
+    torch.testing.assert_close(measured, torch.tensor([1.0, 0.0]))
 
 
 def test_foothold_reward_accounts_for_unsupported_sole():

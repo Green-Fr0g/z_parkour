@@ -280,11 +280,11 @@ class ObservationsCfg:
                 "dropout_probability": 0.01,
                 "dropout_mean": 0.5,
                 "dropout_std": 0.2,
-                "frames": 5,
+                "frames": 8,
                 "stride": 1,
             },
             delay_min_lag=0,
-            delay_max_lag=5,
+            delay_max_lag=2,
         )
 
         def __post_init__(self) -> None:
@@ -352,6 +352,14 @@ class RewardsCfg:
         params={
             "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
             "threshold": 450.0,
+        },
+    )
+    feet_stumble = RewTerm(
+        func=mdp.feet_stumble,
+        weight=0.0,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "horizontal_to_vertical_ratio": 4.0,
         },
     )
     feet_flat_ori = RewTerm(
