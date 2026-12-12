@@ -201,6 +201,7 @@ class ObservationsCfg:
         def __post_init__(self) -> None:
             self.enable_corruption = True
             self.concatenate_terms = True
+            self.history_length = 5
 
     @configclass
     class CriticCfg(ObsGroup):
