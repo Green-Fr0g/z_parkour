@@ -17,7 +17,7 @@ from z_parkour.assets.robots.g1_23 import (
 from z_parkour.tasks.parkour.parkour_env_cfg import ParkourEnvCfg
 
 MOTION_DIR = Path(__file__).resolve().parent / "motions"
-VISUAL_CONTROL_STRIDE = 5
+VISUAL_CONTROL_STRIDE = 1
 
 
 @configclass
@@ -69,7 +69,7 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
                 horizontal_aperture=2 * math.tan(math.radians(87.0) / 2),
                 vertical_aperture=2 * math.tan(math.radians(58.0) / 2),
             ),
-            # One new camera frame every five control steps gives 10 Hz visual input.
+            # One new camera frame every control step gives 50 Hz visual input.
             update_period=self.sim.dt * self.decimation * VISUAL_CONTROL_STRIDE,
             data_types=["distance_to_image_plane"],
             max_distance=3.0,

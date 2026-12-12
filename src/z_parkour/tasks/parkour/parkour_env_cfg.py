@@ -281,10 +281,10 @@ class ObservationsCfg:
                 "dropout_mean": 0.5,
                 "dropout_std": 0.2,
                 "frames": 8,
-                "stride": 1,
+                "stride": 5,
             },
             delay_min_lag=0,
-            delay_max_lag=2,
+            delay_max_lag=3,
         )
 
         def __post_init__(self) -> None:

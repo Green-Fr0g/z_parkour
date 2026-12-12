@@ -38,10 +38,10 @@ def test_task_registration():
     for groups in agent_cfg.obs_groups.values():
         assert all(getattr(env_cfg.observations, group).concatenate_terms for group in groups)
     assert env_cfg.observations.vision.depth.params["frames"] == 8
-    assert env_cfg.observations.vision.depth.params["stride"] == 1
+    assert env_cfg.observations.vision.depth.params["stride"] == 5
     assert env_cfg.observations.vision.depth.delay_min_lag == 0
-    assert env_cfg.observations.vision.depth.delay_max_lag == 2
-    assert env_cfg.scene.depth_camera.update_period == 0.1
+    assert env_cfg.observations.vision.depth.delay_max_lag == 3
+    assert env_cfg.scene.depth_camera.update_period == 0.02
     for term_name in ("goal_progress", "track_anchor_lin_vel_xy", "overspeed", "anchor_lin_vel_z_l2"):
         term = getattr(env_cfg.rewards, term_name)
         assert term.params["anchor_cfg"].body_names == ["torso_link"]
