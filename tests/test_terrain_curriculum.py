@@ -1,6 +1,6 @@
 """Target timing and terrain curriculum regression tests."""
 
-from math import pi
+from math import pi, sqrt
 from types import SimpleNamespace
 
 import pytest
@@ -117,9 +117,10 @@ def setup_env():
     data = SimpleNamespace(
         root_link_pos_w=SimpleNamespace(torch=pos),
         root_link_quat_w=SimpleNamespace(torch=quat),
-        root_link_lin_vel_w=SimpleNamespace(torch=pos.clone()),
         root_link_lin_vel_b=SimpleNamespace(torch=pos.clone()),
         root_link_ang_vel_b=SimpleNamespace(torch=pos.clone()),
+        body_link_lin_vel_w=SimpleNamespace(torch=torch.zeros(n, 2, 3)),
+        body_link_quat_w=SimpleNamespace(torch=quat[:, None].repeat(1, 2, 1)),
     )
     scene["robot"] = SimpleNamespace(data=data)
     goal_sites = origins.unsqueeze(2).clone()
@@ -155,7 +156,8 @@ def test_goal_progress_rewards_commanded_speed(setup_env):
     cmd.compute(env.step_dt)
 
     reward = RewardsCfg().progress
-    speed = data.root_link_lin_vel_w.torch
+    reward.params["anchor_cfg"].body_ids = [1]
+    speed = data.body_link_lin_vel_w.torch[:, 1]
     speed[:, 0] = torch.tensor([0.30, -0.60, 0.30, 0.60])
     # The near-goal command is 0.21 m/s, which still earns full credit once matched.
     torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([0.5, 0.0, 1.0, 0.0]))
@@ -166,6 +168,19 @@ def test_goal_progress_rewards_commanded_speed(setup_env):
     torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([1.0, 0.0, 0.5, 0.0]))
     speed[0, 0] = -1.20
     assert reward.func(env, **reward.params)[0].item() == -1.0
+
+
+def test_lin_vel_z_penalizes_anchor_local_z(setup_env):
+    env, _ = setup_env
+    data = env.scene["robot"].data
+    data.body_link_lin_vel_w.torch[:, 1] = torch.tensor(
+        [[0.4, 0.0, 0.0], [0.0, 0.0, 0.4], [0.0, 0.0, -0.4], [0.4, 0.0, 0.0]]
+    )
+    data.body_link_quat_w.torch[3, 1] = torch.tensor([0.0, sqrt(0.5), 0.0, sqrt(0.5)])
+    reward = RewardsCfg().lin_vel_z_l2
+    reward.params["anchor_cfg"].body_ids = [1]
+
+    torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([0.0, 0.16, 0.16, 0.16]))
 
 
 def test_turn_deadline_and_dwell(setup_env):

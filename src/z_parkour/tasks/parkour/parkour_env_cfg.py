@@ -342,6 +342,7 @@ class RewardsCfg:
         weight=0.0,
         params={
             "command_name": "base_velocity",
+            "anchor_cfg": SceneEntityCfg("robot"),
             "min_normalization_speed": 0.20,
         },
     )
@@ -413,6 +414,11 @@ class RewardsCfg:
             "speed_margin": 0.10,
             "saturation_range": 0.40,
         },
+    )
+    lin_vel_z_l2 = RewTerm(
+        func=mdp.anchor_lin_vel_z_l2,
+        weight=0.0,
+        params={"anchor_cfg": SceneEntityCfg("robot")},
     )
     track_ang_vel_z = RewTerm(
         func=mdp.track_anchor_angular_velocity,

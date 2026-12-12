@@ -11,15 +11,18 @@ if TYPE_CHECKING:
     from isaaclab.managers import SceneEntityCfg
 
 
-def goal_progress(env: ManagerBasedRLEnv, command_name: str, min_normalization_speed: float) -> torch.Tensor:
-    """Reward root velocity toward the active goal up to the commanded forward speed."""
+def goal_progress(
+    env: ManagerBasedRLEnv, command_name: str, anchor_cfg: SceneEntityCfg, min_normalization_speed: float
+) -> torch.Tensor:
+    """Reward anchor velocity toward the active goal up to the commanded forward speed."""
     command = env.command_manager.get_term(command_name)
     robot_data = env.scene[command.cfg.asset_name].data
     root_pos = robot_data.root_link_pos_w.torch
     goal_delta = command.goal_w[:, :2] - root_pos[:, :2]
     goal_distance = goal_delta.norm(dim=-1)
     goal_direction = goal_delta / goal_distance.unsqueeze(-1).clamp_min(1.0e-6)
-    velocity = robot_data.root_link_lin_vel_w.torch[:, :2]
+    anchor_data = env.scene[anchor_cfg.name].data
+    velocity = anchor_data.body_link_lin_vel_w.torch[:, anchor_cfg.body_ids[0], :2]
     speed_toward_goal = (velocity * goal_direction).sum(dim=-1)
     forward_command = command.command[:, 0]
     normalization_speed = forward_command.clamp_min(min_normalization_speed)
@@ -159,6 +162,16 @@ def overspeed(
     commanded_speed = env.command_manager.get_command(command_name)[:, :2].norm(dim=-1)
     excess_speed = planar_speed - commanded_speed - speed_margin
     return (excess_speed / saturation_range).clamp(0.0, 1.0)
+
+
+def anchor_lin_vel_z_l2(env: ManagerBasedRLEnv, anchor_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Return squared linear speed along the anchor's local Z axis."""
+    data = env.scene[anchor_cfg.name].data
+    body_id = anchor_cfg.body_ids[0]
+    velocity_w = data.body_link_lin_vel_w.torch[:, body_id]
+    rotation_w = data.body_link_quat_w.torch[:, body_id]
+    velocity_b = quat_apply_inverse(rotation_w, velocity_w)
+    return velocity_b[:, 2].square()
 
 
 def track_anchor_angular_velocity(

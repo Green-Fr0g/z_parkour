@@ -120,6 +120,7 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.still.params["sensor_cfg"].body_names = self.foot_links
         self.rewards.track_lin_vel_xy.weight = 1.0
         self.rewards.overspeed.weight = -1.0
+        self.rewards.lin_vel_z_l2.weight = -0.5
         self.rewards.track_ang_vel_z.weight = 1.0
         self.rewards.body_ang_vel_xy_l2.weight = 0.5
         self.rewards.dof_vel_l2.weight = -1.0e-4
@@ -129,8 +130,10 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.joint_pos_limits.weight = -10.0
         self.rewards.action_rate_l2.weight = -0.01
 
+        self.rewards.progress.params["anchor_cfg"].body_names = [self.anchor_link_name]
         self.rewards.track_lin_vel_xy.params["anchor_cfg"].body_names = [self.anchor_link_name]
         self.rewards.overspeed.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.rewards.lin_vel_z_l2.params["anchor_cfg"].body_names = [self.anchor_link_name]
         self.rewards.track_ang_vel_z.params["anchor_cfg"].body_names = [self.anchor_link_name]
         self.rewards.body_ang_vel_xy_l2.params["body_cfg"].body_names = [self.root_link_name]
         self.rewards.body_ang_vel_xy_l2.params["std"] = 3.14
