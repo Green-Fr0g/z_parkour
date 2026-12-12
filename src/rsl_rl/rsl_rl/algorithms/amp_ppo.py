@@ -16,7 +16,7 @@ from typing import Any
 
 from rsl_rl.algorithms.ppo import PPO
 from rsl_rl.env import VecEnv
-from rsl_rl.models import MLPModel
+from rsl_rl.models import MLPModel, MoEModel
 from rsl_rl.modules import EmpiricalNormalization
 from rsl_rl.modules.amp_discriminator import Discriminator
 from rsl_rl.storage import AMPLoader, AMPReplayBuffer, RolloutStorage
@@ -24,12 +24,15 @@ from rsl_rl.utils import resolve_optimizer
 
 
 class AMPPPO(PPO):
-    """PPO with AMP reward shaping and jointly optimized motion discriminator."""
+    """PPO with AMP reward shaping and jointly optimized motion discriminator.
+
+    Actor and critic can use either the standard MLP model or its MoE subclass.
+    """
 
     def __init__(
         self,
-        actor: MLPModel,
-        critic: MLPModel,
+        actor: MLPModel | MoEModel,
+        critic: MLPModel | MoEModel,
         storage: RolloutStorage,
         amp_motion_files: str,
         amp_body_names: tuple[str, ...] | list[str],
