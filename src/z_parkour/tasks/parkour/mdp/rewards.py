@@ -11,8 +11,8 @@ if TYPE_CHECKING:
     from isaaclab.managers import SceneEntityCfg
 
 
-def goal_progress(env: ManagerBasedRLEnv, command_name: str, speed_scale: float) -> torch.Tensor:
-    """Reward root velocity toward the active goal, normalized by the target travel speed."""
+def goal_progress(env: ManagerBasedRLEnv, command_name: str, min_normalization_speed: float) -> torch.Tensor:
+    """Reward root velocity toward the active goal up to the commanded forward speed."""
     command = env.command_manager.get_term(command_name)
     robot_data = env.scene[command.cfg.asset_name].data
     root_pos = robot_data.root_link_pos_w.torch
@@ -20,9 +20,12 @@ def goal_progress(env: ManagerBasedRLEnv, command_name: str, speed_scale: float)
     goal_distance = goal_delta.norm(dim=-1)
     goal_direction = goal_delta / goal_distance.unsqueeze(-1).clamp_min(1.0e-6)
     velocity = robot_data.root_link_lin_vel_w.torch[:, :2]
-    progress = (velocity * goal_direction).sum(dim=-1) / speed_scale
-    walking = ~command.standing_requested
-    return progress.clamp(-1.0, 1.0) * walking
+    speed_toward_goal = (velocity * goal_direction).sum(dim=-1)
+    forward_command = command.command[:, 0]
+    normalization_speed = forward_command.clamp_min(min_normalization_speed)
+    progress = torch.minimum(speed_toward_goal, forward_command) / normalization_speed
+    moving_toward_goal_requested = (forward_command > 0.0) & ~command.standing_requested
+    return progress.clamp_min(-1.0).masked_fill(~moving_toward_goal_requested, 0.0)
 
 
 def foot_impact(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: float) -> torch.Tensor:

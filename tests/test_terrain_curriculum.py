@@ -11,7 +11,7 @@ from isaaclab.managers import TerminationManager
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
 from z_parkour.tasks.parkour.mdp.rewards import foothold
-from z_parkour.tasks.parkour.parkour_env_cfg import TerminationsCfg
+from z_parkour.tasks.parkour.parkour_env_cfg import RewardsCfg, TerminationsCfg
 from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
 
@@ -117,6 +117,7 @@ def setup_env():
     data = SimpleNamespace(
         root_link_pos_w=SimpleNamespace(torch=pos),
         root_link_quat_w=SimpleNamespace(torch=quat),
+        root_link_lin_vel_w=SimpleNamespace(torch=pos.clone()),
         root_link_lin_vel_b=SimpleNamespace(torch=pos.clone()),
         root_link_ang_vel_b=SimpleNamespace(torch=pos.clone()),
     )
@@ -144,6 +145,27 @@ def setup_env():
     cmd.reset()
     env.command_manager = SimpleNamespace(get_term=lambda name: cmd)
     return env, cmd
+
+
+def test_goal_progress_rewards_commanded_speed(setup_env):
+    env, cmd = setup_env
+    data = env.scene["robot"].data
+    # Full command, turn in place, near-goal slowdown, and arrival.
+    data.root_link_pos_w.torch[:, 0] = torch.tensor([0.0, 0.0, 3.65, 4.0])
+    cmd.compute(env.step_dt)
+
+    reward = RewardsCfg().progress
+    speed = data.root_link_lin_vel_w.torch
+    speed[:, 0] = torch.tensor([0.30, -0.60, 0.30, 0.60])
+    # The near-goal command is 0.21 m/s, which still earns full credit once matched.
+    torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([0.5, 0.0, 1.0, 0.0]))
+
+    # Exercise overspeed and backward motion, plus a command below the normalization floor.
+    cmd.command[2, 0] = 0.10
+    speed[:, 0] = torch.tensor([0.90, -0.60, 0.10, 0.60])
+    torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([1.0, 0.0, 0.5, 0.0]))
+    speed[0, 0] = -1.20
+    assert reward.func(env, **reward.params)[0].item() == -1.0
 
 
 def test_turn_deadline_and_dwell(setup_env):

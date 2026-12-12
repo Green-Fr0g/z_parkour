@@ -342,7 +342,7 @@ class RewardsCfg:
         weight=0.0,
         params={
             "command_name": "base_velocity",
-            "speed_scale": 1.0,
+            "min_normalization_speed": 0.20,
         },
     )
     foot_impact = RewTerm(
