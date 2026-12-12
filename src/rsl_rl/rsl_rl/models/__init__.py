@@ -7,10 +7,14 @@
 
 from .cnn_model import CNNModel
 from .mlp_model import MLPModel
+from .moe_cnn_model import MoECNNModel
+from .moe_model import MoEModel
 from .rnn_model import RNNModel
 
 __all__ = [
     "CNNModel",
     "MLPModel",
+    "MoECNNModel",
+    "MoEModel",
     "RNNModel",
 ]

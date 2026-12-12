@@ -280,11 +280,11 @@ class ObservationsCfg:
                 "dropout_probability": 0.01,
                 "dropout_mean": 0.5,
                 "dropout_std": 0.2,
-                "frames": 5,
-                "stride": 1,
+                "frames": 8,
+                "stride": 5,
             },
             delay_min_lag=0,
-            delay_max_lag=5,
+            delay_max_lag=3,
         )
 
         def __post_init__(self) -> None:
@@ -335,73 +335,34 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
-    """Goal progress, foot contact, velocity tracking, and regularization rewards."""
+    """Task tracking, foot contact, body stability, and joint regularization rewards."""
 
-    progress = RewTerm(
-        func=mdp.goal_progress,
-        weight=0.0,
-        params={
-            "command_name": "base_velocity",
-            "speed_scale": 1.0,
-        },
-    )
-    foot_impact = RewTerm(
-        func=mdp.foot_impact,
-        weight=0.0,
-        params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-            "threshold": 450.0,
-        },
-    )
-    feet_flat_ori = RewTerm(
-        func=mdp.feet_flat_ori,
-        weight=0.0,
-        params={
-            "asset_cfg": SceneEntityCfg("robot", preserve_order=True),
-            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-            "threshold": 1.0,
-        },
-    )
-    undesired_contacts = RewTerm(
-        func=mdp.undesired_contacts,
-        weight=0.0,
-        params={
-            "sensor_cfg": SceneEntityCfg("contact_forces"),
-            "threshold": 1.0,
-        },
-    )
-    foothold = RewTerm(
-        func=mdp.foothold,
-        weight=0.0,
-        params={
-            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
-            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-        },
-    )
-    slip = RewTerm(
-        func=mdp.foot_slip,
-        weight=0.0,
-        params={
-            "command_name": "base_velocity",
-            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
-            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-        },
-    )
-    still = RewTerm(
-        func=mdp.standing_foot_contact,
-        weight=0.0,
-        params={
-            "command_name": "base_velocity",
-            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-        },
-    )
-    track_lin_vel_xy = RewTerm(
+    # Task and velocity tracking.
+    track_anchor_lin_vel_xy = RewTerm(
         func=mdp.track_anchor_lin_vel_xy,
+        weight=0.0,
+        params={
+            "std": 0.5,
+            "command_name": "base_velocity",
+            "anchor_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    track_anchor_angular_velocity = RewTerm(
+        func=mdp.track_anchor_angular_velocity,
         weight=0.0,
         params={
             "std": 1.0,
             "command_name": "base_velocity",
             "anchor_cfg": SceneEntityCfg("robot"),
+        },
+    )
+    goal_progress = RewTerm(
+        func=mdp.goal_progress,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "anchor_cfg": SceneEntityCfg("robot"),
+            "min_normalization_speed": 0.20,
         },
     )
     overspeed = RewTerm(
@@ -414,15 +375,63 @@ class RewardsCfg:
             "saturation_range": 0.40,
         },
     )
-    track_ang_vel_z = RewTerm(
-        func=mdp.track_anchor_angular_velocity,
+    anchor_lin_vel_z_l2 = RewTerm(
+        func=mdp.anchor_lin_vel_z_l2,
+        weight=0.0,
+        params={"anchor_cfg": SceneEntityCfg("robot")},
+    )
+    # Foot contact, support, and swing.
+    foot_impact = RewTerm(
+        func=mdp.foot_impact,
         weight=0.0,
         params={
-            "std": 1.0,
-            "command_name": "base_velocity",
-            "anchor_cfg": SceneEntityCfg("robot"),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "threshold": 450.0,
         },
     )
+    foot_stumble = RewTerm(
+        func=mdp.foot_stumble,
+        weight=0.0,
+        params={
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "horizontal_to_vertical_ratio": 4.0,
+        },
+    )
+    foot_flat_ori = RewTerm(
+        func=mdp.foot_flat_ori,
+        weight=0.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "threshold": 1.0,
+        },
+    )
+    foot_hold = RewTerm(
+        func=mdp.foot_hold,
+        weight=0.0,
+        params={
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
+    foot_slip = RewTerm(
+        func=mdp.foot_slip,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
+    standing_foot_contact = RewTerm(
+        func=mdp.standing_foot_contact,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
+    # Body stability and joint regularization.
     body_ang_vel_xy_l2 = RewTerm(
         func=mdp.body_ang_vel_xy_l2,
         weight=0.0,
@@ -431,33 +440,35 @@ class RewardsCfg:
             "body_cfg": SceneEntityCfg("robot"),
         },
     )
-    dof_vel_l2 = RewTerm(
+    joint_pos_limits = RewTerm(
+        func=mdp.joint_pos_limits,
+        weight=0.0,
+        params={
+            "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+        },
+    )
+    joint_vel_l2 = RewTerm(
         func=mdp.joint_vel_l2,
         weight=0.0,
         params={
             "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"]),
         },
     )
-    dof_torques_l2 = RewTerm(
+    joint_torques_l2 = RewTerm(
         func=mdp.joint_torques_l2,
         weight=0.0,
         params={
             "asset_cfg": SceneEntityCfg("robot"),
         },
     )
-    joint_acc_l2 = RewTerm(
-        func=mdp.joint_acc_l2,
-        weight=0.0,
-    )
-    action_rate_l2 = RewTerm(
-        func=mdp.action_rate_l2,
-        weight=0.0,
-    )
-    joint_pos_limits = RewTerm(
-        func=mdp.joint_pos_limits,
+    joint_acc_l2 = RewTerm(func=mdp.joint_acc_l2, weight=0.0)
+    action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=0.0)
+    undesired_contacts = RewTerm(
+        func=mdp.undesired_contacts,
         weight=0.0,
         params={
-            "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"], preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces"),
+            "threshold": 1.0,
         },
     )
 

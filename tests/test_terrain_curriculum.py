@@ -1,6 +1,6 @@
 """Target timing and terrain curriculum regression tests."""
 
-from math import pi
+from math import pi, sqrt
 from types import SimpleNamespace
 
 import pytest
@@ -10,8 +10,8 @@ from isaaclab.managers import TerminationManager
 
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
-from z_parkour.tasks.parkour.mdp.rewards import foothold
-from z_parkour.tasks.parkour.parkour_env_cfg import TerminationsCfg
+from z_parkour.tasks.parkour.mdp.rewards import foot_hold, foot_stumble
+from z_parkour.tasks.parkour.parkour_env_cfg import RewardsCfg, TerminationsCfg
 from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
 
@@ -19,7 +19,23 @@ class Scene(dict):
     pass
 
 
-def test_foothold_reward_accounts_for_unsupported_sole():
+def test_foot_stumble_penalizes_horizontal_impacts_only():
+    forces = torch.zeros(2, 2, 2, 3)
+    forces[0, 0, 0] = torch.tensor([401.0, 0.0, 100.0])
+    forces[0, 1, 1] = torch.tensor([20.0, 0.0, 100.0])
+    forces[1, 0, 0] = torch.tensor([400.0, 0.0, 100.0])
+    forces[1, 1, 1] = torch.tensor([0.0, 0.0, 200.0])
+    sensor_data = SimpleNamespace(net_forces_w_history=SimpleNamespace(torch=forces))
+    contact_sensor = SimpleNamespace(data=sensor_data)
+    env = SimpleNamespace(scene=SimpleNamespace(sensors={"contact": contact_sensor}))
+    sensor_cfg = SimpleNamespace(name="contact", body_ids=[0, 1])
+
+    measured = foot_stumble(env, sensor_cfg, horizontal_to_vertical_ratio=4.0)
+
+    torch.testing.assert_close(measured, torch.tensor([1.0, 0.0]))
+
+
+def test_foot_hold_reward_accounts_for_unsupported_sole():
     heights = torch.zeros(41, 41)
     heights[10:20] = -0.5
     height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-1.0, -1.0), 0.05)
@@ -45,7 +61,7 @@ def test_foothold_reward_accounts_for_unsupported_sole():
         "sole_local_y_spacing": 0.04,
         "sole_local_z": -0.037,
     }
-    measured = foothold(env, foot_cfg, sensor_cfg, **sole)
+    measured = foot_hold(env, foot_cfg, sensor_cfg, **sole)
 
     # Two of the five sample columns straddle the lower side of the edge.
     xy = torch.cartesian_prod(torch.tensor([-0.08, -0.03, 0.02, 0.07, 0.12]), torch.tensor([-0.04, 0.0, 0.04]))
@@ -119,6 +135,8 @@ def setup_env():
         root_link_quat_w=SimpleNamespace(torch=quat),
         root_link_lin_vel_b=SimpleNamespace(torch=pos.clone()),
         root_link_ang_vel_b=SimpleNamespace(torch=pos.clone()),
+        body_link_lin_vel_w=SimpleNamespace(torch=torch.zeros(n, 2, 3)),
+        body_link_quat_w=SimpleNamespace(torch=quat[:, None].repeat(1, 2, 1)),
     )
     scene["robot"] = SimpleNamespace(data=data)
     goal_sites = origins.unsqueeze(2).clone()
@@ -144,6 +162,41 @@ def setup_env():
     cmd.reset()
     env.command_manager = SimpleNamespace(get_term=lambda name: cmd)
     return env, cmd
+
+
+def test_goal_progress_rewards_commanded_speed(setup_env):
+    env, cmd = setup_env
+    data = env.scene["robot"].data
+    # Full command, turn in place, near-goal slowdown, and arrival.
+    data.root_link_pos_w.torch[:, 0] = torch.tensor([0.0, 0.0, 3.65, 4.0])
+    cmd.compute(env.step_dt)
+
+    reward = RewardsCfg().goal_progress
+    reward.params["anchor_cfg"].body_ids = [1]
+    speed = data.body_link_lin_vel_w.torch[:, 1]
+    speed[:, 0] = torch.tensor([0.30, -0.60, 0.30, 0.60])
+    # The near-goal command is 0.21 m/s, which still earns full credit once matched.
+    torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([0.5, 0.0, 1.0, 0.0]))
+
+    # Exercise overspeed and backward motion, plus a command below the normalization floor.
+    cmd.command[2, 0] = 0.10
+    speed[:, 0] = torch.tensor([0.90, -0.60, 0.10, 0.60])
+    torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([1.0, 0.0, 0.5, 0.0]))
+    speed[0, 0] = -1.20
+    assert reward.func(env, **reward.params)[0].item() == -1.0
+
+
+def test_lin_vel_z_penalizes_anchor_local_z(setup_env):
+    env, _ = setup_env
+    data = env.scene["robot"].data
+    data.body_link_lin_vel_w.torch[:, 1] = torch.tensor(
+        [[0.4, 0.0, 0.0], [0.0, 0.0, 0.4], [0.0, 0.0, -0.4], [0.4, 0.0, 0.0]]
+    )
+    data.body_link_quat_w.torch[3, 1] = torch.tensor([0.0, sqrt(0.5), 0.0, sqrt(0.5)])
+    reward = RewardsCfg().anchor_lin_vel_z_l2
+    reward.params["anchor_cfg"].body_ids = [1]
+
+    torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([0.0, 0.16, 0.16, 0.16]))
 
 
 def test_turn_deadline_and_dwell(setup_env):

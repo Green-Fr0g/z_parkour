@@ -37,11 +37,17 @@ def test_task_registration():
     assert agent_cfg.obs_groups == {"actor": ["actor", "vision"], "critic": ["critic"]}
     for groups in agent_cfg.obs_groups.values():
         assert all(getattr(env_cfg.observations, group).concatenate_terms for group in groups)
-    assert env_cfg.observations.vision.depth.params["frames"] == 5
-    assert env_cfg.observations.vision.depth.params["stride"] == 1
+    assert env_cfg.observations.vision.depth.params["frames"] == 8
+    assert env_cfg.observations.vision.depth.params["stride"] == 5
     assert env_cfg.observations.vision.depth.delay_min_lag == 0
-    assert env_cfg.observations.vision.depth.delay_max_lag == 5
-    assert env_cfg.scene.depth_camera.update_period == 0.1
+    assert env_cfg.observations.vision.depth.delay_max_lag == 3
+    assert env_cfg.scene.depth_camera.update_period == 0.02
+    for term_name in ("goal_progress", "track_anchor_lin_vel_xy", "overspeed", "anchor_lin_vel_z_l2"):
+        term = getattr(env_cfg.rewards, term_name)
+        assert term.params["anchor_cfg"].body_names == ["torso_link"]
+    assert env_cfg.rewards.anchor_lin_vel_z_l2.weight == -0.5
+    assert env_cfg.rewards.foot_stumble.weight == -1.0
+    assert env_cfg.rewards.foot_stumble.params["horizontal_to_vertical_ratio"] == 4.0
     for term_name in ("body_pos_b", "body_ori_b", "body_lin_vel_b", "body_ang_vel_b"):
         amp = getattr(env_cfg.observations.amp, term_name).params
         assert amp["anchor_cfg"].body_names == [agent_cfg.algorithm.amp_anchor_name]
