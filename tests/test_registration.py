@@ -42,12 +42,12 @@ def test_task_registration():
     assert env_cfg.observations.vision.depth.delay_min_lag == 0
     assert env_cfg.observations.vision.depth.delay_max_lag == 2
     assert env_cfg.scene.depth_camera.update_period == 0.1
-    for term_name in ("progress", "track_lin_vel_xy", "overspeed", "lin_vel_z_l2"):
+    for term_name in ("goal_progress", "track_anchor_lin_vel_xy", "overspeed", "anchor_lin_vel_z_l2"):
         term = getattr(env_cfg.rewards, term_name)
         assert term.params["anchor_cfg"].body_names == ["torso_link"]
-    assert env_cfg.rewards.lin_vel_z_l2.weight == -0.5
-    assert env_cfg.rewards.feet_stumble.weight == -1.0
-    assert env_cfg.rewards.feet_stumble.params["horizontal_to_vertical_ratio"] == 4.0
+    assert env_cfg.rewards.anchor_lin_vel_z_l2.weight == -0.5
+    assert env_cfg.rewards.foot_stumble.weight == -1.0
+    assert env_cfg.rewards.foot_stumble.params["horizontal_to_vertical_ratio"] == 4.0
     for term_name in ("body_pos_b", "body_ori_b", "body_lin_vel_b", "body_ang_vel_b"):
         amp = getattr(env_cfg.observations.amp, term_name).params
         assert amp["anchor_cfg"].body_names == [agent_cfg.algorithm.amp_anchor_name]

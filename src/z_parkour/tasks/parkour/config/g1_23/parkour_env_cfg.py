@@ -95,48 +95,54 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
             term.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
 
         # ------------------------------rewards------------------------------
-        self.rewards.progress.weight = 1.0
+        self.rewards.goal_progress.weight = 1.0
+        self.rewards.track_anchor_lin_vel_xy.weight = 1.0
+        self.rewards.track_anchor_angular_velocity.weight = 1.0
+        self.rewards.overspeed.weight = -1.0
+        self.rewards.anchor_lin_vel_z_l2.weight = -0.5
+
         self.rewards.foot_impact.weight = -1.0
         self.rewards.foot_impact.params["sensor_cfg"].body_names = self.foot_links
-        self.rewards.feet_stumble.weight = -1.0
-        self.rewards.feet_stumble.params["sensor_cfg"].body_names = self.foot_links
-        self.rewards.feet_flat_ori.weight = -0.4
-        self.rewards.feet_flat_ori.params["asset_cfg"].body_names = self.foot_links
-        self.rewards.feet_flat_ori.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.foot_stumble.weight = -1.0
+        self.rewards.foot_stumble.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.foot_flat_ori.weight = -0.4
+        self.rewards.foot_flat_ori.params["asset_cfg"].body_names = self.foot_links
+        self.rewards.foot_flat_ori.params["sensor_cfg"].body_names = self.foot_links
         self.rewards.undesired_contacts.weight = -1.0
         self.rewards.undesired_contacts.params["sensor_cfg"].body_names = "(?!.*_ankle_roll_link).*"
-        self.rewards.foothold.weight = -3.0
-        self.rewards.foothold.params["foot_cfg"].body_names = self.foot_links
-        self.rewards.foothold.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.foot_hold.weight = -3.0
+        self.rewards.foot_hold.params["foot_cfg"].body_names = self.foot_links
+        self.rewards.foot_hold.params["sensor_cfg"].body_names = self.foot_links
         # Sole sample coordinates and spacing in the ankle-roll link frame (m).
-        self.rewards.foothold.params["sole_local_x_start"] = -0.06
-        self.rewards.foothold.params["sole_local_x_spacing"] = 0.05
-        self.rewards.foothold.params["sole_local_y_start"] = -0.04
-        self.rewards.foothold.params["sole_local_y_spacing"] = 0.04
-        self.rewards.foothold.params["sole_local_z"] = -0.037
-        self.rewards.slip.weight = -0.1
-        self.rewards.slip.params["foot_cfg"].body_names = self.foot_links
-        self.rewards.slip.params["sensor_cfg"].body_names = self.foot_links
-        self.rewards.slip.params["sole_center_local"] = (0.04, 0.0, -0.037)
-        self.rewards.still.weight = -1.0
-        self.rewards.still.params["sensor_cfg"].body_names = self.foot_links
-        self.rewards.track_lin_vel_xy.weight = 1.0
-        self.rewards.overspeed.weight = -1.0
-        self.rewards.lin_vel_z_l2.weight = -0.5
-        self.rewards.track_ang_vel_z.weight = 1.0
+        self.rewards.foot_hold.params["sole_local_x_start"] = -0.06
+        self.rewards.foot_hold.params["sole_local_x_spacing"] = 0.05
+        self.rewards.foot_hold.params["sole_local_y_start"] = -0.04
+        self.rewards.foot_hold.params["sole_local_y_spacing"] = 0.04
+        self.rewards.foot_hold.params["sole_local_z"] = -0.037
+        self.rewards.foot_slip.weight = -0.1
+        self.rewards.foot_slip.params["foot_cfg"].body_names = self.foot_links
+        self.rewards.foot_slip.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.foot_slip.params["sole_center_local"] = (0.04, 0.0, -0.037)
+        self.rewards.standing_foot_contact.weight = -1.0
+        self.rewards.standing_foot_contact.params["sensor_cfg"].body_names = self.foot_links
+
         self.rewards.body_ang_vel_xy_l2.weight = 0.5
-        self.rewards.dof_vel_l2.weight = -1.0e-4
-        self.rewards.dof_torques_l2.weight = -1.5e-7
-        self.rewards.dof_torques_l2.params["asset_cfg"].joint_names = [".*_hip_.*", ".*_knee_joint", ".*_ankle_.*"]
+        self.rewards.joint_vel_l2.weight = -1.0e-4
+        self.rewards.joint_torques_l2.weight = -1.5e-7
+        self.rewards.joint_torques_l2.params["asset_cfg"].joint_names = [
+            ".*_hip_.*",
+            ".*_knee_joint",
+            ".*_ankle_.*",
+        ]
         self.rewards.joint_acc_l2.weight = -2.5e-7
         self.rewards.joint_pos_limits.weight = -10.0
         self.rewards.action_rate_l2.weight = -0.01
 
-        self.rewards.progress.params["anchor_cfg"].body_names = [self.anchor_link_name]
-        self.rewards.track_lin_vel_xy.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.rewards.goal_progress.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.rewards.track_anchor_lin_vel_xy.params["anchor_cfg"].body_names = [self.anchor_link_name]
         self.rewards.overspeed.params["anchor_cfg"].body_names = [self.anchor_link_name]
-        self.rewards.lin_vel_z_l2.params["anchor_cfg"].body_names = [self.anchor_link_name]
-        self.rewards.track_ang_vel_z.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.rewards.anchor_lin_vel_z_l2.params["anchor_cfg"].body_names = [self.anchor_link_name]
+        self.rewards.track_anchor_angular_velocity.params["anchor_cfg"].body_names = [self.anchor_link_name]
         self.rewards.body_ang_vel_xy_l2.params["body_cfg"].body_names = [self.root_link_name]
         self.rewards.body_ang_vel_xy_l2.params["std"] = 3.14
         self.rewards.joint_pos_limits.params["asset_cfg"].joint_names = self.joint_names

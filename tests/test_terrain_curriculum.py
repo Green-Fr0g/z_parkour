@@ -10,7 +10,7 @@ from isaaclab.managers import TerminationManager
 
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
-from z_parkour.tasks.parkour.mdp.rewards import feet_stumble, foothold
+from z_parkour.tasks.parkour.mdp.rewards import foot_hold, foot_stumble
 from z_parkour.tasks.parkour.parkour_env_cfg import RewardsCfg, TerminationsCfg
 from z_parkour.tasks.parkour.terrains.heightmap import TerrainHeightMap
 
@@ -19,7 +19,7 @@ class Scene(dict):
     pass
 
 
-def test_feet_stumble_penalizes_horizontal_impacts_only():
+def test_foot_stumble_penalizes_horizontal_impacts_only():
     forces = torch.zeros(2, 2, 2, 3)
     forces[0, 0, 0] = torch.tensor([401.0, 0.0, 100.0])
     forces[0, 1, 1] = torch.tensor([20.0, 0.0, 100.0])
@@ -30,12 +30,12 @@ def test_feet_stumble_penalizes_horizontal_impacts_only():
     env = SimpleNamespace(scene=SimpleNamespace(sensors={"contact": contact_sensor}))
     sensor_cfg = SimpleNamespace(name="contact", body_ids=[0, 1])
 
-    measured = feet_stumble(env, sensor_cfg, horizontal_to_vertical_ratio=4.0)
+    measured = foot_stumble(env, sensor_cfg, horizontal_to_vertical_ratio=4.0)
 
     torch.testing.assert_close(measured, torch.tensor([1.0, 0.0]))
 
 
-def test_foothold_reward_accounts_for_unsupported_sole():
+def test_foot_hold_reward_accounts_for_unsupported_sole():
     heights = torch.zeros(41, 41)
     heights[10:20] = -0.5
     height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (-1.0, -1.0), 0.05)
@@ -61,7 +61,7 @@ def test_foothold_reward_accounts_for_unsupported_sole():
         "sole_local_y_spacing": 0.04,
         "sole_local_z": -0.037,
     }
-    measured = foothold(env, foot_cfg, sensor_cfg, **sole)
+    measured = foot_hold(env, foot_cfg, sensor_cfg, **sole)
 
     # Two of the five sample columns straddle the lower side of the edge.
     xy = torch.cartesian_prod(torch.tensor([-0.08, -0.03, 0.02, 0.07, 0.12]), torch.tensor([-0.04, 0.0, 0.04]))
@@ -171,7 +171,7 @@ def test_goal_progress_rewards_commanded_speed(setup_env):
     data.root_link_pos_w.torch[:, 0] = torch.tensor([0.0, 0.0, 3.65, 4.0])
     cmd.compute(env.step_dt)
 
-    reward = RewardsCfg().progress
+    reward = RewardsCfg().goal_progress
     reward.params["anchor_cfg"].body_ids = [1]
     speed = data.body_link_lin_vel_w.torch[:, 1]
     speed[:, 0] = torch.tensor([0.30, -0.60, 0.30, 0.60])
@@ -193,7 +193,7 @@ def test_lin_vel_z_penalizes_anchor_local_z(setup_env):
         [[0.4, 0.0, 0.0], [0.0, 0.0, 0.4], [0.0, 0.0, -0.4], [0.4, 0.0, 0.0]]
     )
     data.body_link_quat_w.torch[3, 1] = torch.tensor([0.0, sqrt(0.5), 0.0, sqrt(0.5)])
-    reward = RewardsCfg().lin_vel_z_l2
+    reward = RewardsCfg().anchor_lin_vel_z_l2
     reward.params["anchor_cfg"].body_ids = [1]
 
     torch.testing.assert_close(reward.func(env, **reward.params), torch.tensor([0.0, 0.16, 0.16, 0.16]))

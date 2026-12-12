@@ -39,7 +39,7 @@ def foot_impact(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, threshold: f
     return (peak_force - threshold).clamp_min(0.0).sum(dim=-1) / 100.0
 
 
-def feet_stumble(
+def foot_stumble(
     env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, horizontal_to_vertical_ratio: float
 ) -> torch.Tensor:
     """Penalize foot contacts dominated by horizontal force, as when striking a vertical obstacle."""
@@ -50,7 +50,7 @@ def feet_stumble(
     return stumble.any(dim=(1, 2)).float()
 
 
-def feet_flat_ori(
+def foot_flat_ori(
     env: ManagerBasedRLEnv,
     asset_cfg: SceneEntityCfg,
     sensor_cfg: SceneEntityCfg,
@@ -77,7 +77,7 @@ def undesired_contacts(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, thres
     return (peak_force > threshold).sum(dim=-1)
 
 
-def foothold(
+def foot_hold(
     env: ManagerBasedRLEnv,
     foot_cfg: SceneEntityCfg,
     sensor_cfg: SceneEntityCfg,

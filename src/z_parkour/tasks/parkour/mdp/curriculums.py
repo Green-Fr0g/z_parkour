@@ -86,7 +86,5 @@ class SuccessGuidedTerrain(ManagerTermBase):
             mask = self.group == i
             instances = env_groups == i
             logs[f"success_rate/{name}"] = self.history[mask].sum() / filled[mask].sum().clamp_min(1)
-            logs[f"samples/{name}"] = self.count[mask].sum()
-            logs[f"sampling_share/{name}"] = probs[mask].sum()
             logs[f"mean_level/{name}"] = (terrain.terrain_levels * instances).sum() / instances.sum().clamp_min(1)
         return logs
