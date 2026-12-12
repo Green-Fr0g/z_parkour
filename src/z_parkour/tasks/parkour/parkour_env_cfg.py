@@ -399,7 +399,7 @@ class RewardsCfg:
         func=mdp.track_anchor_lin_vel_xy,
         weight=0.0,
         params={
-            "std": 1.0,
+            "std": 0.5,
             "command_name": "base_velocity",
             "anchor_cfg": SceneEntityCfg("robot"),
         },
