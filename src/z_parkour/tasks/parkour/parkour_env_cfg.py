@@ -270,7 +270,8 @@ class ObservationsCfg:
             func=mdp.HiwDepthImage,
             params={
                 "sensor_cfg": SceneEntityCfg("depth_camera"),
-                "crop": (9, 9, 14, 14),
+                # Shift the 18-row window down to keep nearby step edges in view.
+                "crop": (15, 3, 14, 14),
                 "depth_range": (0.3, 2.0),
                 "noise_std": 0.01,
                 "patch_hw": (3, 5),

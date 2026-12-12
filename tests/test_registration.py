@@ -37,6 +37,7 @@ def test_task_registration():
     assert agent_cfg.obs_groups == {"actor": ["actor", "vision"], "critic": ["critic"]}
     for groups in agent_cfg.obs_groups.values():
         assert all(getattr(env_cfg.observations, group).concatenate_terms for group in groups)
+    assert env_cfg.observations.vision.depth.params["crop"] == (15, 3, 14, 14)
     assert env_cfg.observations.vision.depth.params["frames"] == 8
     assert env_cfg.observations.vision.depth.params["stride"] == 5
     assert env_cfg.observations.vision.depth.delay_min_lag == 0
