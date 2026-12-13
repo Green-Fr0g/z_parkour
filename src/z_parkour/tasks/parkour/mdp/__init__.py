@@ -44,7 +44,9 @@ from .physics import ComplexPhysicsCfg
 from .rewards import (
     anchor_lin_vel_z_l2,
     body_ang_vel_xy_l2,
+    foot_clearance,
     foot_edge,
+    foot_flat,
     foot_flat_ori,
     foot_hold,
     foot_impact,

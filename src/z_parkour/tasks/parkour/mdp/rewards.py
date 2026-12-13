@@ -77,7 +77,7 @@ def undesired_contacts(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, thres
     return (peak_force > threshold).sum(dim=-1)
 
 
-def _sole_samples_xy(
+def _sole_samples(
     env: ManagerBasedRLEnv,
     foot_cfg: SceneEntityCfg,
     sole_local_x_start: float,
@@ -85,8 +85,10 @@ def _sole_samples_xy(
     sole_local_y_start: float,
     sole_local_y_spacing: float,
     sole_local_z: float,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the world XY samples and center of each sole."""
+    *,
+    include_height: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return terrain query points, world sole centers, and the local sole center."""
     data = env.scene[foot_cfg.name].data
     foot_pos_w = data.body_link_pos_w.torch[:, foot_cfg.body_ids]
     foot_quat_w = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
@@ -101,7 +103,35 @@ def _sole_samples_xy(
     offsets = sole_points - center
     center_w = foot_pos_w + quat_apply(foot_quat_w, center)
     samples_xy = (center_w.unsqueeze(-2) + quat_apply(yaw_quat(foot_quat_w).unsqueeze(-2), offsets))[..., :2]
-    return samples_xy, center_w[..., :2]
+    if include_height:
+        # Match TGI: use yaw for terrain lookup, and the full foot rotation for each point's Z.
+        samples_z = center_w[..., None, 2:3] + quat_apply(foot_quat_w.unsqueeze(-2), offsets)[..., 2:3]
+        return torch.cat((samples_xy, samples_z), dim=-1), center_w, center
+    return samples_xy, center_w, center
+
+
+def _sole_gaps(
+    env: ManagerBasedRLEnv,
+    foot_cfg: SceneEntityCfg,
+    sole_local_x_start: float,
+    sole_local_x_spacing: float,
+    sole_local_y_start: float,
+    sole_local_y_spacing: float,
+    sole_local_z: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return vertical sole-to-terrain gaps, the height validity mask, and the local sole center."""
+    samples, _, center = _sole_samples(
+        env,
+        foot_cfg,
+        sole_local_x_start,
+        sole_local_x_spacing,
+        sole_local_y_start,
+        sole_local_y_spacing,
+        sole_local_z,
+        include_height=True,
+    )
+    heights, valid = env.scene.terrain.get_height_map().query(samples[..., :2])
+    return samples[..., 2] - heights, valid, center
 
 
 def foot_hold(
@@ -118,12 +148,12 @@ def foot_hold(
     contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
     contact = contact_forces.norm(dim=-1) > 1.0
     height_map = env.scene.terrain.get_height_map()
-    samples_xy, center_xy = _sole_samples_xy(
+    samples_xy, center_w, _ = _sole_samples(
         env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
     )
 
     # Use nearest heights for the forward pass and bilinear heights for gradients.
-    query_xy = torch.cat((samples_xy, center_xy.unsqueeze(-2)), dim=-2)
+    query_xy = torch.cat((samples_xy, center_w[..., None, :2]), dim=-2)
     heights, valid = height_map.query(query_xy)
     nearest_heights, nearest_valid = height_map.query_nearest(query_xy)
     relative_heights = (heights[..., :-1] - heights[..., -1:]).clamp(-1.0, 1.0)
@@ -149,11 +179,70 @@ def foot_edge(
     """Sum the mean terrain edge score under each contacting sole."""
     contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
     contact = contact_forces.norm(dim=-1) > 1.0
-    samples_xy, _ = _sole_samples_xy(
+    samples_xy, _, _ = _sole_samples(
         env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
     )
     edge_share = env.scene.terrain.get_height_map().query_edge(samples_xy).mean(dim=-1)
     return (contact * edge_share).sum(dim=-1)
+
+
+def foot_clearance(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    foot_cfg: SceneEntityCfg,
+    sole_local_x_start: float,
+    sole_local_x_spacing: float,
+    sole_local_y_start: float,
+    sole_local_y_spacing: float,
+    sole_local_z: float,
+    clearance_target: float,
+    command_threshold: float,
+) -> torch.Tensor:
+    """Penalize low sole-to-terrain clearance in proportion to horizontal sole speed."""
+    gaps, valid, center = _sole_gaps(
+        env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
+    )
+    min_gap = gaps.masked_fill(~valid, torch.inf).amin(dim=-1)
+    deficit = (clearance_target - min_gap).clamp_min(0.0)
+    sole_speed = _sole_center_velocity(env, foot_cfg, center)[..., :2].norm(dim=-1)
+    command = env.command_manager.get_command(command_name)
+    command_speed = command[..., :2].norm(dim=-1) + command[..., 2].abs()
+    return (deficit * sole_speed).sum(dim=-1) * (command_speed > command_threshold)
+
+
+def foot_flat(
+    env: ManagerBasedRLEnv,
+    foot_cfg: SceneEntityCfg,
+    sensor_cfg: SceneEntityCfg,
+    sole_local_x_start: float,
+    sole_local_x_spacing: float,
+    sole_local_y_start: float,
+    sole_local_y_spacing: float,
+    sole_local_z: float,
+) -> torch.Tensor:
+    """Penalize variation in valid sole-to-terrain gaps under contacting feet."""
+    gaps, valid, _ = _sole_gaps(
+        env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
+    )
+    count = valid.sum(dim=-1, keepdim=True).clamp_min(1)
+    mean_gap = gaps.masked_fill(~valid, 0.0).sum(dim=-1, keepdim=True) / count
+    deviation = (gaps - mean_gap).masked_fill(~valid, 0.0).clamp(-0.05, 0.05)
+    variance = deviation.square().sum(dim=-1) / count.squeeze(-1)
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    in_contact = contact_forces.norm(dim=-1) > 1.0
+    return (variance * in_contact).sum(dim=-1)
+
+
+def _sole_center_velocity(
+    env: ManagerBasedRLEnv, foot_cfg: SceneEntityCfg, center_local: tuple[float, float, float] | torch.Tensor
+) -> torch.Tensor:
+    data = env.scene[foot_cfg.name].data
+    foot_velocity = data.body_link_lin_vel_w.torch[:, foot_cfg.body_ids]
+    foot_angular_velocity = data.body_link_ang_vel_w.torch[:, foot_cfg.body_ids]
+    foot_rotation = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
+    center = torch.as_tensor(center_local, dtype=foot_velocity.dtype, device=foot_velocity.device)
+    sole_offset_w = quat_apply(foot_rotation, center)
+    return foot_velocity + foot_angular_velocity.cross(sole_offset_w, dim=-1)
 
 
 def foot_slip(
@@ -164,12 +253,7 @@ def foot_slip(
     sole_center_local: tuple[float, float, float],
 ) -> torch.Tensor:
     """Sum squared horizontal sole-center speeds for contacting feet during goal travel."""
-    data = env.scene[foot_cfg.name].data
-    foot_velocity = data.body_link_lin_vel_w.torch[:, foot_cfg.body_ids]
-    foot_angular_velocity = data.body_link_ang_vel_w.torch[:, foot_cfg.body_ids]
-    foot_rotation = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
-    sole_offset_w = quat_apply(foot_rotation, foot_velocity.new_tensor(sole_center_local))
-    sole_velocity = foot_velocity + foot_angular_velocity.cross(sole_offset_w, dim=-1)
+    sole_velocity = _sole_center_velocity(env, foot_cfg, sole_center_local)
     speed_squared = sole_velocity[..., :2].square().sum(dim=-1)
     contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
     in_contact = (contact_forces.norm(dim=-1) > 1.0).bool()

@@ -424,6 +424,24 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
         },
     )
+    foot_clearance = RewTerm(
+        func=mdp.foot_clearance,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "clearance_target": 0.10,
+            "command_threshold": 0.05,
+        },
+    )
+    foot_flat = RewTerm(
+        func=mdp.foot_flat,
+        weight=0.0,
+        params={
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
     foot_slip = RewTerm(
         func=mdp.foot_slip,
         weight=0.0,
