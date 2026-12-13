@@ -416,6 +416,14 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
         },
     )
+    foot_edge = RewTerm(
+        func=mdp.foot_edge,
+        weight=0.0,
+        params={
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
     foot_slip = RewTerm(
         func=mdp.foot_slip,
         weight=0.0,

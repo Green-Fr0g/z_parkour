@@ -68,6 +68,7 @@ class TerrainHeightMap:
         self._origin = heights.new_tensor(origin_xy)
         self._hole_offsets = hole_scan_offsets(heights)
         self._support: torch.Tensor | None = None
+        self._edge: torch.Tensor | None = None
         self._gap_floor: torch.Tensor | None = None
         self._hole_heights = heights
         if gap_tiles:
@@ -190,3 +191,22 @@ class TerrainHeightMap:
             self._support = self._build_support_field()
         i, j, u, v, inside = self._bilinear_coordinates(xy_w)
         return torch.where(inside, self._interpolate(self._support, i, j, u, v), 0.0)
+
+    @torch.no_grad()
+    def _build_edge_field(self) -> torch.Tensor:
+        """Flag terrain nodes with more than 3 cm of relief within a 4 cm neighborhood."""
+        heights = self.heights.cpu()[None, None]
+        valid = self.valid.cpu()[None, None]
+        radius = max(1, int(round(0.04 / self.resolution)))
+        window = 2 * radius + 1
+        highest = F.max_pool2d(heights.masked_fill(~valid, -torch.inf), window, stride=1, padding=radius)
+        lowest = -F.max_pool2d(-heights.masked_fill(~valid, torch.inf), window, stride=1, padding=radius)
+        edge = valid & (highest - lowest > 0.03)
+        return edge[0, 0].to(device=self.heights.device, dtype=self.heights.dtype)
+
+    def query_edge(self, xy_w: torch.Tensor) -> torch.Tensor:
+        """Query the cached edge field with bilinear interpolation."""
+        if self._edge is None:
+            self._edge = self._build_edge_field()
+        i, j, u, v, inside = self._bilinear_coordinates(xy_w)
+        return torch.where(inside, self._interpolate(self._edge, i, j, u, v), 0.0)

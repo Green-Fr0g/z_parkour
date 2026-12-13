@@ -77,23 +77,19 @@ def undesired_contacts(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, thres
     return (peak_force > threshold).sum(dim=-1)
 
 
-def foot_hold(
+def _sole_samples_xy(
     env: ManagerBasedRLEnv,
     foot_cfg: SceneEntityCfg,
-    sensor_cfg: SceneEntityCfg,
     sole_local_x_start: float,
     sole_local_x_spacing: float,
     sole_local_y_start: float,
     sole_local_y_spacing: float,
     sole_local_z: float,
-) -> torch.Tensor:
-    """Sum geometric and smooth support penalties for contacting feet."""
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the world XY samples and center of each sole."""
     data = env.scene[foot_cfg.name].data
     foot_pos_w = data.body_link_pos_w.torch[:, foot_cfg.body_ids]
     foot_quat_w = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
-    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
-    contact = (contact_forces.norm(dim=-1) > 1.0).bool()
-    height_map = env.scene.terrain.get_height_map()
 
     # Build the 5 × 3 sole grid and rotate it in yaw around the world-space sole center.
     indices = torch.arange(5, device=foot_pos_w.device, dtype=foot_pos_w.dtype)
@@ -105,9 +101,29 @@ def foot_hold(
     offsets = sole_points - center
     center_w = foot_pos_w + quat_apply(foot_quat_w, center)
     samples_xy = (center_w.unsqueeze(-2) + quat_apply(yaw_quat(foot_quat_w).unsqueeze(-2), offsets))[..., :2]
+    return samples_xy, center_w[..., :2]
+
+
+def foot_hold(
+    env: ManagerBasedRLEnv,
+    foot_cfg: SceneEntityCfg,
+    sensor_cfg: SceneEntityCfg,
+    sole_local_x_start: float,
+    sole_local_x_spacing: float,
+    sole_local_y_start: float,
+    sole_local_y_spacing: float,
+    sole_local_z: float,
+) -> torch.Tensor:
+    """Sum geometric and smooth support penalties for contacting feet."""
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    contact = contact_forces.norm(dim=-1) > 1.0
+    height_map = env.scene.terrain.get_height_map()
+    samples_xy, center_xy = _sole_samples_xy(
+        env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
+    )
 
     # Use nearest heights for the forward pass and bilinear heights for gradients.
-    query_xy = torch.cat((samples_xy, center_w[..., None, :2]), dim=-2)
+    query_xy = torch.cat((samples_xy, center_xy.unsqueeze(-2)), dim=-2)
     heights, valid = height_map.query(query_xy)
     nearest_heights, nearest_valid = height_map.query_nearest(query_xy)
     relative_heights = (heights[..., :-1] - heights[..., -1:]).clamp(-1.0, 1.0)
@@ -118,6 +134,26 @@ def foot_hold(
     unsupported = torch.where(nearest_valid[..., :-1] & nearest_valid[..., -1:], unsupported, 1.0).mean(dim=-1)
     unsupported_field = 1.0 - height_map.query_support(samples_xy).mean(dim=-1)
     return (contact * (unsupported + unsupported_field)).sum(dim=-1)
+
+
+def foot_edge(
+    env: ManagerBasedRLEnv,
+    foot_cfg: SceneEntityCfg,
+    sensor_cfg: SceneEntityCfg,
+    sole_local_x_start: float,
+    sole_local_x_spacing: float,
+    sole_local_y_start: float,
+    sole_local_y_spacing: float,
+    sole_local_z: float,
+) -> torch.Tensor:
+    """Sum the mean terrain edge score under each contacting sole."""
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    contact = contact_forces.norm(dim=-1) > 1.0
+    samples_xy, _ = _sole_samples_xy(
+        env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
+    )
+    edge_share = env.scene.terrain.get_height_map().query_edge(samples_xy).mean(dim=-1)
+    return (contact * edge_share).sum(dim=-1)
 
 
 def foot_slip(

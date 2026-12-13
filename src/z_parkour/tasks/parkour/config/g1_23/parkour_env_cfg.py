@@ -111,14 +111,18 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.undesired_contacts.weight = -1.0
         self.rewards.undesired_contacts.params["sensor_cfg"].body_names = "(?!.*_ankle_roll_link).*"
         self.rewards.foot_hold.weight = -3.0
-        self.rewards.foot_hold.params["foot_cfg"].body_names = self.foot_links
-        self.rewards.foot_hold.params["sensor_cfg"].body_names = self.foot_links
+        self.rewards.foot_edge.weight = -0.5
         # Sole sample coordinates and spacing in the ankle-roll link frame (m).
-        self.rewards.foot_hold.params["sole_local_x_start"] = -0.06
-        self.rewards.foot_hold.params["sole_local_x_spacing"] = 0.05
-        self.rewards.foot_hold.params["sole_local_y_start"] = -0.04
-        self.rewards.foot_hold.params["sole_local_y_spacing"] = 0.04
-        self.rewards.foot_hold.params["sole_local_z"] = -0.037
+        for term in (self.rewards.foot_hold, self.rewards.foot_edge):
+            term.params["foot_cfg"].body_names = self.foot_links
+            term.params["sensor_cfg"].body_names = self.foot_links
+            term.params.update(
+                sole_local_x_start=-0.06,
+                sole_local_x_spacing=0.05,
+                sole_local_y_start=-0.04,
+                sole_local_y_spacing=0.04,
+                sole_local_z=-0.037,
+            )
         self.rewards.foot_slip.weight = -0.1
         self.rewards.foot_slip.params["foot_cfg"].body_names = self.foot_links
         self.rewards.foot_slip.params["sensor_cfg"].body_names = self.foot_links

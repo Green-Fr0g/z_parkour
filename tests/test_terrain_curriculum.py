@@ -8,6 +8,7 @@ import torch
 
 from isaaclab.managers import TerminationManager
 
+from z_parkour.tasks.parkour.config.g1_23.parkour_env_cfg import G1_23DOFParkourEnvCfg
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
 from z_parkour.tasks.parkour.mdp.rewards import foot_hold, foot_stumble
@@ -80,6 +81,36 @@ def test_foot_hold_reward_accounts_for_unsupported_sole():
     expected = geometry + 1 - height_map.query_support(xy).mean()
     torch.testing.assert_close(measured, expected.unsqueeze(0))
     torch.testing.assert_close(height_map.query_support(positions.detach()[0, 1, :2]), torch.tensor(1.0))
+
+
+def test_foot_edge_penalizes_contact_near_a_step_without_straddling_it():
+    heights = torch.zeros(25, 25)
+    heights[10:] = 0.15
+    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (0.0, 0.0), 0.04)
+    near_step = [[0.2, 0.2, 0.0], [0.2, 0.4, 0.0]]
+    far_from_step = [[0.6, 0.2, 0.0], [0.6, 0.4, 0.0]]
+    positions = torch.tensor([near_step, near_step, near_step, far_from_step])
+    rotations = torch.tensor([0.0, 0.0, 0.0, 1.0]).expand(4, 2, 4)
+    forces = torch.zeros(4, 2, 3)
+    forces[..., 2] = torch.tensor([[100.0, 100.0], [100.0, 1.0], [0.0, 0.0], [100.0, 100.0]])
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_link_pos_w=SimpleNamespace(torch=positions),
+            body_link_quat_w=SimpleNamespace(torch=rotations),
+        )
+    )
+    scene = Scene(robot=robot)
+    scene.terrain = SimpleNamespace(get_height_map=lambda: height_map)
+    sensor = SimpleNamespace(data=SimpleNamespace(net_forces_w=SimpleNamespace(torch=forces)))
+    scene.sensors = {"contact_forces": sensor}
+    env = SimpleNamespace(scene=scene)
+    term = G1_23DOFParkourEnvCfg().rewards.foot_edge
+    term.params["foot_cfg"].body_ids = [0, 1]
+    term.params["sensor_cfg"].body_ids = [0, 1]
+
+    # The toe column is at x=0.34 m, halfway between edge scores 0 and 1.
+    assert term.weight == -0.5
+    torch.testing.assert_close(term.func(env, **term.params), torch.tensor([0.2, 0.1, 0.0, 0.0]))
 
 
 def test_gap_termination_in_task_manager():
