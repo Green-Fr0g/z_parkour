@@ -201,6 +201,7 @@ class ObservationsCfg:
         def __post_init__(self) -> None:
             self.enable_corruption = True
             self.concatenate_terms = True
+            self.history_length = 5
 
     @configclass
     class CriticCfg(ObsGroup):
@@ -270,7 +271,8 @@ class ObservationsCfg:
             func=mdp.HiwDepthImage,
             params={
                 "sensor_cfg": SceneEntityCfg("depth_camera"),
-                "crop": (9, 9, 14, 14),
+                # Shift the 18-row window down to keep nearby step edges in view.
+                "crop": (15, 3, 14, 14),
                 "depth_range": (0.3, 2.0),
                 "noise_std": 0.01,
                 "patch_hw": (3, 5),
@@ -408,6 +410,32 @@ class RewardsCfg:
     )
     foot_hold = RewTerm(
         func=mdp.foot_hold,
+        weight=0.0,
+        params={
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
+    foot_edge = RewTerm(
+        func=mdp.foot_edge,
+        weight=0.0,
+        params={
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
+    foot_clearance = RewTerm(
+        func=mdp.foot_clearance,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "clearance_target": 0.10,
+            "command_threshold": 0.05,
+        },
+    )
+    foot_flat = RewTerm(
+        func=mdp.foot_flat,
         weight=0.0,
         params={
             "foot_cfg": SceneEntityCfg("robot", preserve_order=True),

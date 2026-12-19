@@ -1,6 +1,6 @@
 """Target timing and terrain curriculum regression tests."""
 
-from math import pi, sqrt
+from math import cos, pi, sin, sqrt
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +8,7 @@ import torch
 
 from isaaclab.managers import TerminationManager
 
+from z_parkour.tasks.parkour.config.g1_23.parkour_env_cfg import G1_23DOFParkourEnvCfg
 from z_parkour.tasks.parkour.mdp.commands import ParkourGoalCommand, ParkourGoalCommandCfg
 from z_parkour.tasks.parkour.mdp.curriculums import SuccessGuidedTerrain
 from z_parkour.tasks.parkour.mdp.rewards import foot_hold, foot_stumble
@@ -80,6 +81,102 @@ def test_foot_hold_reward_accounts_for_unsupported_sole():
     expected = geometry + 1 - height_map.query_support(xy).mean()
     torch.testing.assert_close(measured, expected.unsqueeze(0))
     torch.testing.assert_close(height_map.query_support(positions.detach()[0, 1, :2]), torch.tensor(1.0))
+
+
+def test_foot_edge_penalizes_contact_near_a_step_without_straddling_it():
+    heights = torch.zeros(25, 25)
+    heights[10:] = 0.15
+    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (0.0, 0.0), 0.04)
+    near_step = [[0.2, 0.2, 0.0], [0.2, 0.4, 0.0]]
+    far_from_step = [[0.6, 0.2, 0.0], [0.6, 0.4, 0.0]]
+    positions = torch.tensor([near_step, near_step, near_step, far_from_step])
+    rotations = torch.tensor([0.0, 0.0, 0.0, 1.0]).expand(4, 2, 4)
+    forces = torch.zeros(4, 2, 3)
+    forces[..., 2] = torch.tensor([[100.0, 100.0], [100.0, 1.0], [0.0, 0.0], [100.0, 100.0]])
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_link_pos_w=SimpleNamespace(torch=positions),
+            body_link_quat_w=SimpleNamespace(torch=rotations),
+        )
+    )
+    scene = Scene(robot=robot)
+    scene.terrain = SimpleNamespace(get_height_map=lambda: height_map)
+    sensor = SimpleNamespace(data=SimpleNamespace(net_forces_w=SimpleNamespace(torch=forces)))
+    scene.sensors = {"contact_forces": sensor}
+    env = SimpleNamespace(scene=scene)
+    term = G1_23DOFParkourEnvCfg().rewards.foot_edge
+    term.params["foot_cfg"].body_ids = [0, 1]
+    term.params["sensor_cfg"].body_ids = [0, 1]
+
+    # The toe column is at x=0.34 m, halfway between edge scores 0 and 1.
+    assert term.weight == -0.5
+    torch.testing.assert_close(term.func(env, **term.params), torch.tensor([0.2, 0.1, 0.0, 0.0]))
+
+
+def test_foot_flat_penalizes_gap_variation_under_contacting_feet():
+    x = torch.arange(25) * 0.04
+    heights = torch.zeros(25, 25)
+    heights[:, :12] = -0.5 * x[:, None]
+    heights[10:, 12:] = 0.15
+    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (0.0, 0.0), 0.04)
+    positions = torch.tensor([[[0.36, y, 0.1]] for y in (0.2, 0.7, 0.7, 2.0)])
+    rotations = torch.zeros(4, 1, 4)
+    rotations[:, 0, 3] = 1.0
+    rotations[0, 0] = torch.tensor([0.0, sin(pi / 12), 0.0, cos(pi / 12)])
+    forces = torch.zeros(4, 1, 3)
+    forces[:, 0, 2] = torch.tensor([100.0, 100.0, 1.0, 100.0])
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_link_pos_w=SimpleNamespace(torch=positions),
+            body_link_quat_w=SimpleNamespace(torch=rotations),
+        )
+    )
+    scene = Scene(robot=robot)
+    scene.terrain = SimpleNamespace(get_height_map=lambda: height_map)
+    sensor = SimpleNamespace(data=SimpleNamespace(net_forces_w=SimpleNamespace(torch=forces)))
+    scene.sensors = {"contact_forces": sensor}
+    env = SimpleNamespace(scene=scene)
+    rewards = G1_23DOFParkourEnvCfg().rewards
+    term = rewards.foot_flat
+    term.params["foot_cfg"].body_ids = [0]
+    term.params["sensor_cfg"].body_ids = [0]
+
+    assert rewards.foot_flat_ori.weight == 0.0
+    assert term.weight == -300.0
+    # The fitted slope has constant gaps. The step clips all gap deviations to 5 cm in magnitude.
+    torch.testing.assert_close(term.func(env, **term.params), torch.tensor([0.0, 0.05**2, 0.0, 0.0]))
+
+
+def test_foot_clearance_uses_lowest_sole_point_and_horizontal_speed():
+    heights = torch.zeros(25, 25)
+    height_map = TerrainHeightMap(heights, torch.ones_like(heights, dtype=torch.bool), (0.0, 0.0), 0.04)
+    pitch = pi / 6
+    ankle_z = 0.02 + 0.14 * sin(pitch) + 0.037 * cos(pitch)
+    positions = torch.tensor([0.36, 0.4, ankle_z]).repeat(5, 2, 1)
+    positions[4, :, 1] = 2.0
+    rotations = torch.tensor([0.0, sin(pitch / 2), 0.0, cos(pitch / 2)]).repeat(5, 2, 1)
+    velocities = torch.zeros_like(positions)
+    velocities[:, :, 0] = 1.0
+    velocities[1] = 0.0
+    velocities[3, 1] = 0.0
+    commands = torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.1], [1.0, 0.0, 0.0]])
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_link_pos_w=SimpleNamespace(torch=positions),
+            body_link_quat_w=SimpleNamespace(torch=rotations),
+            body_link_lin_vel_w=SimpleNamespace(torch=velocities),
+            body_link_ang_vel_w=SimpleNamespace(torch=torch.zeros_like(velocities)),
+        )
+    )
+    scene = Scene(robot=robot)
+    scene.terrain = SimpleNamespace(get_height_map=lambda: height_map)
+    env = SimpleNamespace(scene=scene, command_manager=SimpleNamespace(get_command=lambda name: commands))
+    term = G1_23DOFParkourEnvCfg().rewards.foot_clearance
+    term.params["foot_cfg"].body_ids = [0, 1]
+
+    # The pitched toe is 2 cm above the ground, giving an 8 cm deficit per moving foot.
+    assert term.weight == -2.0
+    torch.testing.assert_close(term.func(env, **term.params), torch.tensor([0.16, 0.0, 0.0, 0.08, 0.0]))
 
 
 def test_gap_termination_in_task_manager():
