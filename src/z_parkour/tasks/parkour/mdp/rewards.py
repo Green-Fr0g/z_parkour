@@ -4,11 +4,14 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from isaaclab.managers import ManagerTermBase
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.managers import SceneEntityCfg
+
+    from ..terrains.heightmap import TerrainHeightMap
 
 
 def goal_progress(
@@ -93,6 +96,29 @@ def _sole_samples(
     foot_pos_w = data.body_link_pos_w.torch[:, foot_cfg.body_ids]
     foot_quat_w = data.body_link_quat_w.torch[:, foot_cfg.body_ids]
 
+    return _sole_samples_at_pose(
+        foot_pos_w,
+        foot_quat_w,
+        sole_local_x_start,
+        sole_local_x_spacing,
+        sole_local_y_start,
+        sole_local_y_spacing,
+        sole_local_z,
+        include_height=include_height,
+    )
+
+
+def _sole_samples_at_pose(
+    foot_pos_w: torch.Tensor,
+    foot_quat_w: torch.Tensor,
+    sole_local_x_start: float,
+    sole_local_x_spacing: float,
+    sole_local_y_start: float,
+    sole_local_y_spacing: float,
+    sole_local_z: float,
+    *,
+    include_height: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     # Build the 5 × 3 sole grid and rotate it in yaw around the world-space sole center.
     indices = torch.arange(5, device=foot_pos_w.device, dtype=foot_pos_w.dtype)
     x = sole_local_x_start + sole_local_x_spacing * indices
@@ -152,8 +178,12 @@ def foot_hold(
         env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
     )
 
+    return (contact * _sole_hold_cost(height_map, samples_xy, center_w[..., :2])).sum(dim=-1)
+
+
+def _sole_hold_cost(height_map: TerrainHeightMap, samples_xy: torch.Tensor, center_xy: torch.Tensor) -> torch.Tensor:
     # Use nearest heights for the forward pass and bilinear heights for gradients.
-    query_xy = torch.cat((samples_xy, center_w[..., None, :2]), dim=-2)
+    query_xy = torch.cat((samples_xy, center_xy.unsqueeze(-2)), dim=-2)
     heights, valid = height_map.query(query_xy)
     nearest_heights, nearest_valid = height_map.query_nearest(query_xy)
     relative_heights = (heights[..., :-1] - heights[..., -1:]).clamp(-1.0, 1.0)
@@ -163,7 +193,7 @@ def foot_hold(
     unsupported = torch.sigmoid((relative_heights.abs() - 0.03) / 0.01)
     unsupported = torch.where(nearest_valid[..., :-1] & nearest_valid[..., -1:], unsupported, 1.0).mean(dim=-1)
     unsupported_field = 1.0 - height_map.query_support(samples_xy).mean(dim=-1)
-    return (contact * (unsupported + unsupported_field)).sum(dim=-1)
+    return unsupported + unsupported_field
 
 
 def foot_edge(
@@ -182,8 +212,11 @@ def foot_edge(
     samples_xy, _, _ = _sole_samples(
         env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
     )
-    edge_share = env.scene.terrain.get_height_map().query_edge(samples_xy).mean(dim=-1)
-    return (contact * edge_share).sum(dim=-1)
+    return (contact * _sole_edge_cost(env.scene.terrain.get_height_map(), samples_xy)).sum(dim=-1)
+
+
+def _sole_edge_cost(height_map: TerrainHeightMap, samples_xy: torch.Tensor) -> torch.Tensor:
+    return height_map.query_edge(samples_xy).mean(dim=-1)
 
 
 def foot_clearance(
@@ -224,13 +257,16 @@ def foot_flat(
     gaps, valid, _ = _sole_gaps(
         env, foot_cfg, sole_local_x_start, sole_local_x_spacing, sole_local_y_start, sole_local_y_spacing, sole_local_z
     )
+    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+    in_contact = contact_forces.norm(dim=-1) > 1.0
+    return (_sole_flat_cost(gaps, valid) * in_contact).sum(dim=-1)
+
+
+def _sole_flat_cost(gaps: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
     count = valid.sum(dim=-1, keepdim=True).clamp_min(1)
     mean_gap = gaps.masked_fill(~valid, 0.0).sum(dim=-1, keepdim=True) / count
     deviation = (gaps - mean_gap).masked_fill(~valid, 0.0).clamp(-0.05, 0.05)
-    variance = deviation.square().sum(dim=-1) / count.squeeze(-1)
-    contact_forces = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
-    in_contact = contact_forces.norm(dim=-1) > 1.0
-    return (variance * in_contact).sum(dim=-1)
+    return deviation.square().sum(dim=-1) / count.squeeze(-1)
 
 
 def _sole_center_velocity(
@@ -245,15 +281,17 @@ def _sole_center_velocity(
     return foot_velocity + foot_angular_velocity.cross(sole_offset_w, dim=-1)
 
 
-class FootSwingHeight:
+class FootSwingHeight(ManagerTermBase):
     """Penalize deviation from target terrain-relative swing height at landing."""
 
     def __init__(self, cfg, env: ManagerBasedRLEnv) -> None:
+        super().__init__(cfg, env)
         self.peak_height = torch.zeros((env.num_envs, 2), device=env.device)
         self.previous_contact = torch.zeros((env.num_envs, 2), dtype=torch.bool, device=env.device)
         self.has_been_air = torch.zeros((env.num_envs, 2), dtype=torch.bool, device=env.device)
 
-    def reset(self, env_ids: torch.Tensor | slice) -> None:
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        env_ids = slice(None) if env_ids is None else env_ids
         self.peak_height[env_ids] = 0.0
         self.previous_contact[env_ids] = False
         self.has_been_air[env_ids] = False

@@ -3,6 +3,16 @@
 import gymnasium as gym
 
 gym.register(
+    id="ZParkour-Parkour-PPO-G1-23DOF-FPM",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.fpm_env_cfg:G1_23DOFFpmParkourEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_fpm_cfg:G1_23DOFFpmParkourPPORunnerCfg",
+    },
+)
+
+gym.register(
     id="ZParkour-Parkour-PPO-G1-23DOF",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,

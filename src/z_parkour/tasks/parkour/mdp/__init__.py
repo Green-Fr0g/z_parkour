@@ -29,6 +29,7 @@ from .events import (
     randomize_foot_friction,
     randomize_torso_com,
 )
+from .foothold import FootholdPrediction, foothold_terrain_cost
 from .observations import (
     DepthImage,
     HiwDepthImage,
@@ -42,6 +43,7 @@ from .observations import (
 )
 from .physics import ComplexPhysicsCfg
 from .rewards import (
+    FootSwingHeight,
     anchor_lin_vel_z_l2,
     body_ang_vel_xy_l2,
     foot_clearance,
@@ -51,7 +53,6 @@ from .rewards import (
     foot_hold,
     foot_impact,
     foot_slip,
-    FootSwingHeight,
     foot_stumble,
     goal_progress,
     overspeed,

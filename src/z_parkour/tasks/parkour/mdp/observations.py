@@ -258,7 +258,7 @@ class HiwDepthImage(DepthImage):
             env_ids = update_ids.nonzero(as_tuple=False).squeeze(-1)
             slots = camera_frame[env_ids].remainder(capacity)
             history[env_ids, slots] = depth[env_ids, 0]
-        self._last_camera_frame = torch.where(initialize | new_frame, camera_frame, self._last_camera_frame)
+        self._last_camera_frame.copy_(torch.where(initialize | new_frame, camera_frame, self._last_camera_frame))
 
         frame_ids = self._last_camera_frame[:, None] - stride * torch.arange(frames, device=env.device)
         frame_ids = torch.maximum(frame_ids, self._first_camera_frame[:, None])
