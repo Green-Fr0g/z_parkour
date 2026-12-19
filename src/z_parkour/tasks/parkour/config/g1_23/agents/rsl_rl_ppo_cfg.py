@@ -2,10 +2,10 @@
 
 from isaaclab.utils import configclass
 
-from isaaclab_rl.rsl_rl import RslRlCNNModelCfg, RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg
+from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg
 
 from z_parkour.assets.robots.g1_23 import G1_23DOF_AMP_LINK_NAMES, G1_23DOF_ANCHOR_LINK_NAME
-from z_parkour.tasks.parkour.rl_cfg import RslRlAMPPpoAlgorithmCfg
+from z_parkour.tasks.parkour.rl_cfg import RslRlAMPPpoAlgorithmCfg, RslRlMoECNNModelCfg
 
 from ..parkour_env_cfg import MOTION_DIR
 
@@ -20,11 +20,13 @@ class G1_23DOFParkourPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     save_interval = 200
     experiment_name = "g1_23dof_parkour_amp_ppo"
     obs_groups = {"actor": ["actor", "vision"], "critic": ["critic"]}
-    actor = RslRlCNNModelCfg(
+    actor = RslRlMoECNNModelCfg(
         hidden_dims=[1024, 512, 256],
+        num_experts=4,
+        top_k=4,
         activation="elu",
         obs_normalization=True,
-        cnn_cfg=RslRlCNNModelCfg.CNNCfg(
+        cnn_cfg=RslRlMoECNNModelCfg.CNNCfg(
             output_channels=[16, 32, 32],
             kernel_size=3,
             stride=2,

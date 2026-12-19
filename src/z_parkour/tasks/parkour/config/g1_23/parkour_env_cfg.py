@@ -8,7 +8,6 @@ from isaaclab.utils import configclass
 
 from z_parkour.assets.robots.g1_23 import (
     G1_23DOF_ACTION_SCALE,
-    G1_23DOF_AMP_LINK_NAMES,
     G1_23DOF_ANCHOR_LINK_NAME,
     G1_23DOF_CFG,
     G1_23DOF_DOF_ORDER,
@@ -85,14 +84,6 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.observations.actor.joint_vel.params["asset_cfg"].joint_names = self.joint_names
         self.observations.critic.joint_pos_rel.params["asset_cfg"].joint_names = self.joint_names
         self.observations.critic.joint_vel_rel.params["asset_cfg"].joint_names = self.joint_names
-        self.observations.critic.body_pos_b.params["anchor_cfg"].body_names = [self.anchor_link_name]
-        self.observations.critic.body_pos_b.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
-        self.observations.critic.body_ori_b.params["anchor_cfg"].body_names = [self.anchor_link_name]
-        self.observations.critic.body_ori_b.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
-        for term_name in ("body_pos_b", "body_ori_b", "body_lin_vel_b", "body_ang_vel_b"):
-            term = getattr(self.observations.amp, term_name)
-            term.params["anchor_cfg"].body_names = [self.anchor_link_name]
-            term.params["body_cfg"].body_names = G1_23DOF_AMP_LINK_NAMES
 
         # ------------------------------rewards------------------------------
         self.rewards.goal_progress.weight = 1.0
@@ -132,6 +123,9 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.foot_slip.params["foot_cfg"].body_names = self.foot_links
         self.rewards.foot_slip.params["sensor_cfg"].body_names = self.foot_links
         self.rewards.foot_slip.params["sole_center_local"] = (0.04, 0.0, -0.037)
+        # self.rewards.foot_swing_height.weight = -0.25
+        self.rewards.foot_swing_height.params["foot_cfg"].body_names = self.foot_links
+        self.rewards.foot_swing_height.params["sensor_cfg"].body_names = self.foot_links
         self.rewards.standing_foot_contact.weight = -1.0
         self.rewards.standing_foot_contact.params["sensor_cfg"].body_names = self.foot_links
 
@@ -157,7 +151,5 @@ class G1_23DOFParkourEnvCfg(ParkourEnvCfg):
         self.rewards.joint_pos_limits.params["asset_cfg"].joint_names = self.joint_names
 
         # ------------------------------events------------------------------
-        self.events.reset_from_expert.params["motion_file"] = str(MOTION_DIR)
-        self.events.reset_from_expert.params["root_name"] = self.root_link_name
         self.events.foot_friction.params["asset_cfg"].body_names = self.foot_links
         self.events.base_com.params["asset_cfg"].body_names = [self.anchor_link_name]

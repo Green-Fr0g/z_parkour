@@ -99,7 +99,7 @@ class ActionsCfg:
 
 @configclass
 class EventsCfg:
-    """Camera mount, dynamics randomization, and expert-frame reset."""
+    """Camera mount and dynamics randomization."""
 
     camera_mount = EventTerm(
         func=mdp.randomize_camera_mount,
@@ -144,21 +144,9 @@ class EventsCfg:
             "bias_range": (-0.01, 0.01),
         },
     )
-    reset_from_expert = EventTerm(
-        func=mdp.ResetFromExpertMotion,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("robot"),
-            "motion_file": MISSING,
-            "root_name": MISSING,
-            "exclude_motion_names": (),
-        },
-    )
-
-
 @configclass
 class ObservationsCfg:
-    """Proprioception, velocity commands, depth images, terrain heights, and AMP motion features."""
+    """Proprioception, velocity commands, depth images, and terrain heights."""
 
     @configclass
     class ActorCfg(ObsGroup):
@@ -237,20 +225,6 @@ class ObservationsCfg:
         last_action = ObsTerm(
             func=mdp.last_action,
         )
-        body_pos_b = ObsTerm(
-            func=mdp.robot_body_pos_b,
-            params={
-                "anchor_cfg": SceneEntityCfg("robot", preserve_order=True),
-                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
-            },
-        )
-        body_ori_b = ObsTerm(
-            func=mdp.robot_body_ori_b,
-            params={
-                "anchor_cfg": SceneEntityCfg("robot", preserve_order=True),
-                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
-            },
-        )
         terrain_height = ObsTerm(
             func=mdp.terrain_height_grid,
             params={
@@ -293,46 +267,9 @@ class ObservationsCfg:
             self.enable_corruption = True
             self.concatenate_terms = True
 
-    @configclass
-    class AmpCfg(ObsGroup):
-        # Keep the term order aligned with RSL-RL's AMPLoader.
-        body_pos_b = ObsTerm(
-            func=mdp.robot_body_pos_b,
-            params={
-                "anchor_cfg": SceneEntityCfg("robot"),
-                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
-            },
-        )
-        body_ori_b = ObsTerm(
-            func=mdp.robot_body_ori_b,
-            params={
-                "anchor_cfg": SceneEntityCfg("robot"),
-                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
-            },
-        )
-        body_lin_vel_b = ObsTerm(
-            func=mdp.robot_body_lin_vel_b,
-            params={
-                "anchor_cfg": SceneEntityCfg("robot"),
-                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
-            },
-        )
-        body_ang_vel_b = ObsTerm(
-            func=mdp.robot_body_ang_vel_b,
-            params={
-                "anchor_cfg": SceneEntityCfg("robot"),
-                "body_cfg": SceneEntityCfg("robot", preserve_order=True),
-            },
-        )
-
-        def __post_init__(self) -> None:
-            self.enable_corruption = False
-            self.concatenate_terms = True
-
     actor: ActorCfg = ActorCfg()
     critic: CriticCfg = CriticCfg()
     vision: VisionCfg = VisionCfg()
-    amp: AmpCfg = AmpCfg()
 
 
 @configclass
@@ -388,7 +325,7 @@ class RewardsCfg:
         weight=0.0,
         params={
             "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
-            "threshold": 450.0,
+            "threshold": 300.0,
         },
     )
     foot_stumble = RewTerm(
@@ -449,6 +386,17 @@ class RewardsCfg:
             "command_name": "base_velocity",
             "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
             "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+        },
+    )
+    foot_swing_height = RewTerm(
+        func=mdp.FootSwingHeight,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "foot_cfg": SceneEntityCfg("robot", preserve_order=True),
+            "sensor_cfg": SceneEntityCfg("contact_forces", preserve_order=True),
+            "target_height": 0.10,
+            "command_threshold": 0.05,
         },
     )
     standing_foot_contact = RewTerm(

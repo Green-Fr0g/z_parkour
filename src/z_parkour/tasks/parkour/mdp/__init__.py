@@ -51,6 +51,7 @@ from .rewards import (
     foot_hold,
     foot_impact,
     foot_slip,
+    FootSwingHeight,
     foot_stumble,
     goal_progress,
     overspeed,

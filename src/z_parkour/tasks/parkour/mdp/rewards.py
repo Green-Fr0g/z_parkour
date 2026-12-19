@@ -245,6 +245,54 @@ def _sole_center_velocity(
     return foot_velocity + foot_angular_velocity.cross(sole_offset_w, dim=-1)
 
 
+class FootSwingHeight:
+    """Penalize deviation from target terrain-relative swing height at landing."""
+
+    def __init__(self, cfg, env: ManagerBasedRLEnv) -> None:
+        self.peak_height = torch.zeros((env.num_envs, 2), device=env.device)
+        self.previous_contact = torch.zeros((env.num_envs, 2), dtype=torch.bool, device=env.device)
+        self.has_been_air = torch.zeros((env.num_envs, 2), dtype=torch.bool, device=env.device)
+
+    def reset(self, env_ids: torch.Tensor | slice) -> None:
+        self.peak_height[env_ids] = 0.0
+        self.previous_contact[env_ids] = False
+        self.has_been_air[env_ids] = False
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        command_name: str,
+        foot_cfg: SceneEntityCfg,
+        sensor_cfg: SceneEntityCfg,
+        target_height: float,
+        command_threshold: float,
+    ) -> torch.Tensor:
+        foot_data = env.scene[foot_cfg.name].data
+        foot_pos = foot_data.body_link_pos_w.torch[:, foot_cfg.body_ids]
+        ground_height, valid = env.scene.terrain.get_height_map().query(foot_pos[..., :2])
+        height = (foot_pos[..., 2] - ground_height).clamp_min(0.0)
+        height = torch.where(valid, height, torch.zeros_like(height))
+
+        contact_force = env.scene.sensors[sensor_cfg.name].data.net_forces_w.torch[:, sensor_cfg.body_ids]
+        in_contact = contact_force.norm(dim=-1) > 1.0
+        first_contact = in_contact & ~self.previous_contact & self.has_been_air
+        in_air = ~in_contact
+        self.peak_height = torch.where(in_air, torch.maximum(self.peak_height, height), self.peak_height)
+        self.has_been_air |= in_air
+
+        height_error = (self.peak_height / max(target_height, 1.0e-6) - 1.0).square()
+        landing_cost = (height_error * first_contact).sum(dim=-1)
+        command = env.command_manager.get_command(command_name)
+        command_speed = command[..., :2].norm(dim=-1) + command[..., 2].abs()
+        active = command_speed > command_threshold
+        self.peak_height = torch.where(first_contact, torch.zeros_like(self.peak_height), self.peak_height)
+        self.has_been_air = torch.where(first_contact, torch.zeros_like(self.has_been_air), self.has_been_air)
+        self.has_been_air = torch.where(active.unsqueeze(-1), self.has_been_air, torch.zeros_like(self.has_been_air))
+        self.peak_height = torch.where(active.unsqueeze(-1), self.peak_height, torch.zeros_like(self.peak_height))
+        self.previous_contact = in_contact
+        return landing_cost * active
+
+
 def foot_slip(
     env: ManagerBasedRLEnv,
     command_name: str,
