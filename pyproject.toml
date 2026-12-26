@@ -19,6 +19,7 @@ authors = [
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "isaaclab[rsl-rl]==3.1.0",
+    "rsl-rl-lib-extras==6.0.0.2",
 ]
 
 [project.optional-dependencies]
@@ -94,16 +95,24 @@ override-dependencies = [
 "ovstage" = { index = "pypi-public" }
 "ovstorage" = { index = "pypi-public" }
 "physx-usd-schemas" = { index = "pypi-public" }
+"rsl-rl-lib-extras" = { path = "src/rsl_rl", editable = true }
 "torch" = { index = "pytorch-cu130" }
 "torchaudio" = { index = "pytorch-cu130" }
 "torchvision" = { index = "pytorch-cu130" }
 
 [tool.uv.build-backend]
 module-name = "z_parkour"
+source-include = [
+    "src/rsl_rl/LICENSE",
+    "src/rsl_rl/pyproject.toml",
+    "src/rsl_rl/rsl_rl/**",
+]
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+extend-exclude = ["src/rsl_rl"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -152,7 +161,7 @@ markers = [
 ]
 
 [tool.codespell]
-skip = "*.usd,*.usda,*.usdc,*.json,*.onnx,*.pt,*.mp4,*.data,uv.lock,logs"
+skip = "*.usd,*.usda,*.usdc,*.json,*.onnx,*.pt,*.mp4,*.data,uv.lock,logs,src/rsl_rl"
 
 [[tool.uv.index]]
 url = "https://pypi.nvidia.com"

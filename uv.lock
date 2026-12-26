@@ -4680,7 +4680,7 @@ wheels = [
 [[package]]
 name = "rsl-rl-lib-extras"
 version = "6.0.0.2"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "src/rsl_rl" }
 dependencies = [
     { name = "gitpython" },
     { name = "numpy" },
@@ -4690,10 +4690,21 @@ dependencies = [
     { name = "tensordict" },
     { name = "torch" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/44/17605bc86fb3fe14de6731078113a38a38b15d4771885d958fe95a6ce565/rsl_rl_lib_extras-6.0.0.2.tar.gz", hash = "sha256:e05f3cda1598f3463a880780645e97a12aa02a74e8978d51b182b829395994b9", size = 116268, upload-time = "2026-11-25T09:30:06.68Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/b8/5b3b471d4b079fb6f1b89103e949459c31e73517e9fe8d197536f537f576/rsl_rl_lib_extras-6.0.0.2-py3-none-any.whl", hash = "sha256:0a122e27c1198514d18b8030204cac09c0860ae2e6816920791d9090c272b540", size = 158685, upload-time = "2026-11-25T09:30:05.466Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "gitpython" },
+    { name = "neptune", marker = "extra == 'neptune'" },
+    { name = "numpy", specifier = ">=1.16.4" },
+    { name = "onnx" },
+    { name = "onnxscript", specifier = ">=0.5.4" },
+    { name = "pytest", marker = "extra == 'test'" },
+    { name = "tensorboard" },
+    { name = "tensordict", specifier = ">=0.7.0" },
+    { name = "torch", specifier = ">=2.6.0" },
+    { name = "wandb", marker = "extra == 'wandb'" },
 ]
+provides-extras = ["test", "wandb", "neptune"]
 
 [[package]]
 name = "rtree"
@@ -5846,6 +5857,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "isaaclab", extra = ["rsl-rl"] },
+    { name = "rsl-rl-lib-extras" },
 ]
 
 [package.optional-dependencies]
@@ -5965,6 +5977,7 @@ requires-dist = [
     { name = "isaaclab", extras = ["video"], marker = "extra == 'video'", specifier = "==3.1.0" },
     { name = "isaaclab", extras = ["viser"], marker = "extra == 'viser'", specifier = "==3.1.0" },
     { name = "isaaclab", extras = ["wandb"], marker = "extra == 'wandb'", specifier = "==3.1.0" },
+    { name = "rsl-rl-lib-extras", editable = "src/rsl_rl" },
 ]
 provides-extras = ["all", "dev", "fovi", "importers", "isaacsim", "leapp", "mimic", "newton-neural", "optix", "ov", "ovphysx", "ovrtx", "ovxr", "rerun", "rlinf", "rsl-rl", "sb3", "skrl", "skrl-jax", "teleop", "test", "tetrahedralization", "torchrl", "video", "viser", "wandb"]
 

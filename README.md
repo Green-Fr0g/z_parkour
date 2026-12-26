@@ -16,8 +16,14 @@ Install [Git LFS](https://git-lfs.com/), then run the setup script:
 ```
 
 The script pulls the G1-23 model, creates a Python 3.12 virtual environment, and installs the dependencies from
-`uv.lock`. If `uv` is unavailable, the script installs it first. Isaac Lab 3.1.0 and RSL-RL come from package indexes;
+`uv.lock`. If `uv` is unavailable, the script installs it first. Isaac Lab 3.1.0 comes from the package index;
 a local Isaac Lab checkout is unnecessary. Use `UV_PROJECT_ENVIRONMENT` to override the default `.venv` path.
+
+RSL-RL is installed in editable mode from `src/rsl_rl`. It is `rsl-rl-lib-extras==6.0.0.2`, the version required by
+Isaac Lab 3.1.0, from the upstream `extras` branch at
+[`extras-v6.0.0.2`](https://github.com/leggedrobotics/rsl_rl/tree/extras-v6.0.0.2) (`10c49d25`). The local copy contains
+the upstream runtime, its BSD license, and the metadata for editable installs. External dependencies are installed
+separately and carry their own licenses.
 
 Additional extras are listed in `pyproject.toml`; pass them to the install script with `--extra`.
 

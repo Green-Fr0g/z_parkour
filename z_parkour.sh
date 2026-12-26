@@ -39,19 +39,26 @@ install_project() {
 
     env -u PYTHONPATH uv run --no-sync python - <<'PY'
 from importlib.metadata import version
+from pathlib import Path
 
 import mujoco
+import rsl_rl
 from pxr import Usd, UsdPhysics
 from rsl_rl.algorithms import PPO
 
 from z_parkour.assets.robots.g1_23 import G1_23DOF_CFG, G1_23DOF_DOF_ORDER
+
+rsl_source = Path(rsl_rl.__file__).resolve().parent
+if rsl_source != Path("src/rsl_rl/rsl_rl").resolve():
+    raise SystemExit(f"未从项目源码加载 RSL-RL：{rsl_source}")
 
 stage = Usd.Stage.Open(G1_23DOF_CFG.spawn.usd_path)
 joints = {prim.GetName() for prim in stage.Traverse() if prim.IsA(UsdPhysics.RevoluteJoint)}
 if joints != set(G1_23DOF_DOF_ORDER):
     raise SystemExit("G1-23 模型不完整，请检查 Git LFS 资产。")
 
-print(f"Isaac Lab {version('isaaclab')} | MuJoCo {mujoco.__version__} | RSL-RL {version('rsl-rl-lib-extras')} ({PPO.__name__})")
+print(f"Isaac Lab {version('isaaclab')} | MuJoCo {mujoco.__version__}")
+print(f"RSL-RL {version('rsl-rl-lib-extras')} ({PPO.__name__}): {rsl_source}")
 print(f"G1-23 USD: {stage.GetRootLayer().realPath}")
 PY
     echo "[完成] z_parkour 安装完成。"
