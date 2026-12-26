@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+VENV_PATH="${UV_PROJECT_ENVIRONMENT:-.venv}"
+
+die() {
+    echo "[错误] $*" >&2
+    exit 1
+}
+
+ensure_uv() {
+    if ! command -v uv >/dev/null 2>&1; then
+        command -v curl >/dev/null 2>&1 || die "请先安装 uv 或 curl。"
+        echo "[信息] 安装 uv。"
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        export PATH="${HOME}/.local/bin:${PATH}"
+        command -v uv >/dev/null 2>&1 || die "未找到 uv，请检查 PATH。"
+    fi
+}
+
+install_project() {
+    ensure_uv
+    command -v git-lfs >/dev/null 2>&1 || die "请先安装 Git LFS。"
+    git lfs install --local >/dev/null
+    if [[ -n "$(git remote)" ]]; then
+        echo "[信息] 拉取 G1-23 模型。"
+        git lfs pull --include='src/z_parkour/assets/models/g1_23/**' --exclude=''
+    else
+        git lfs checkout 'src/z_parkour/assets/models/g1_23/**'
+    fi
+
+    if [[ ! -x "${VENV_PATH}/bin/python" ]]; then
+        uv venv "${VENV_PATH}" --python 3.12
+    fi
+    echo "[信息] 同步 Python 依赖。"
+    uv sync --locked --python 3.12 "$@"
+
+    env -u PYTHONPATH uv run --no-sync python - <<'PY'
+from importlib.metadata import version
+
+import mujoco
+from pxr import Usd, UsdPhysics
+from rsl_rl.algorithms import PPO
+
+from z_parkour.assets.robots.g1_23 import G1_23DOF_CFG, G1_23DOF_DOF_ORDER
+
+stage = Usd.Stage.Open(G1_23DOF_CFG.spawn.usd_path)
+joints = {prim.GetName() for prim in stage.Traverse() if prim.IsA(UsdPhysics.RevoluteJoint)}
+if joints != set(G1_23DOF_DOF_ORDER):
+    raise SystemExit("G1-23 模型不完整，请检查 Git LFS 资产。")
+
+print(f"Isaac Lab {version('isaaclab')} | MuJoCo {mujoco.__version__} | RSL-RL {version('rsl-rl-lib-extras')} ({PPO.__name__})")
+print(f"G1-23 USD: {stage.GetRootLayer().realPath}")
+PY
+    echo "[完成] z_parkour 安装完成。"
+}
+
+case "${1:-}" in
+    -i|--install)
+        shift
+        install_project "$@"
+        ;;
+    -l|--list)
+        shift
+        command -v uv >/dev/null 2>&1 || die "请先运行 ./z_parkour.sh -i。"
+        [[ -x "${VENV_PATH}/bin/python" ]] || die "请先运行 ./z_parkour.sh -i。"
+        env -u PYTHONPATH uv run --no-sync isaaclab list_envs "$@"
+        ;;
+    -h|--help|"")
+        cat <<'EOF'
+用法：
+  ./z_parkour.sh -i [uv sync 参数]      拉取 G1-23 模型，安装并校验环境
+  ./z_parkour.sh -l [list_envs 参数]    列出 Isaac Lab 环境
+
+示例：./z_parkour.sh -i --extra isaacsim
+EOF
+        ;;
+    *)
+        die "未知选项 '$1'。使用 ./z_parkour.sh --help 查看用法。"
+        ;;
+esac

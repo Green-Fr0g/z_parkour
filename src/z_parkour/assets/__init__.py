@@ -7,5 +7,5 @@
 
 from pathlib import Path
 
-Z_PARKOUR_ASSETS_DIR = Path(__file__).resolve().parent / "data"
+Z_PARKOUR_ASSETS_DIR = Path(__file__).resolve().parent
 """Path to project-owned asset data."""

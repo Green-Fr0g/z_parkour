@@ -18,40 +18,36 @@ authors = [
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "isaaclab-dev[rsl-rl]",
+    "isaaclab[rsl-rl]==3.1.0",
 ]
 
-[project.entry-points."isaaclab.tasks"]
-z_parkour = "z_parkour.tasks"
-
 [project.optional-dependencies]
-all = ["isaaclab-dev[all]"]
-dev = ["isaaclab-dev[dev]"]
-fovi = ["isaaclab-dev[fovi]"]
-importers = ["isaaclab-dev[importers]"]
-isaacsim = ["isaaclab-dev[isaacsim]"]
-leapp = ["isaaclab-dev[leapp]"]
-mimic = ["isaaclab-dev[mimic]"]
-newton-neural = ["isaaclab-dev[newton-neural]"]
-optix = ["isaaclab-dev[optix]"]
-ov = ["isaaclab-dev[ov]"]
-ovphysx = ["isaaclab-dev[ovphysx]"]
-ovrtx = ["isaaclab-dev[ovrtx]"]
-ovxr = ["isaaclab-dev[ovxr]"]
-rerun = ["isaaclab-dev[rerun]"]
-rl-games = ["isaaclab-dev[rl-games]"]
-rlinf = ["isaaclab-dev[rlinf]"]
-rsl-rl = ["isaaclab-dev[rsl-rl]"]
-sb3 = ["isaaclab-dev[sb3]"]
-skrl = ["isaaclab-dev[skrl]"]
-skrl-jax = ["isaaclab-dev[skrl-jax]"]
-teleop = ["isaaclab-dev[teleop]"]
-test = ["isaaclab-dev[test]"]
-tetrahedralization = ["isaaclab-dev[tetrahedralization]"]
-torchrl = ["isaaclab-dev[torchrl]"]
-video = ["isaaclab-dev[video]"]
-viser = ["isaaclab-dev[viser]"]
-wandb = ["isaaclab-dev[wandb]"]
+all = ["isaaclab[all]==3.1.0"]
+dev = ["isaaclab[dev]==3.1.0"]
+fovi = ["isaaclab[fovi]==3.1.0"]
+importers = ["isaaclab[importers]==3.1.0"]
+isaacsim = ["isaaclab[isaacsim]==3.1.0"]
+leapp = ["isaaclab[leapp]==3.1.0"]
+mimic = ["isaaclab[mimic]==3.1.0"]
+newton-neural = ["isaaclab[newton-neural]==3.1.0"]
+optix = ["isaaclab[optix]==3.1.0"]
+ov = ["isaaclab[ov]==3.1.0"]
+ovphysx = ["isaaclab[ovphysx]==3.1.0"]
+ovrtx = ["isaaclab[ovrtx]==3.1.0"]
+ovxr = ["isaaclab[ovxr]==3.1.0"]
+rerun = ["isaaclab[rerun]==3.1.0"]
+rlinf = ["isaaclab[rlinf]==3.1.0"]
+rsl-rl = ["isaaclab[rsl-rl]==3.1.0"]
+sb3 = ["isaaclab[sb3]==3.1.0"]
+skrl = ["isaaclab[skrl]==3.1.0"]
+skrl-jax = ["isaaclab[skrl-jax]==3.1.0"]
+teleop = ["isaaclab[teleop]==3.1.0"]
+test = ["isaaclab[test]==3.1.0"]
+tetrahedralization = ["isaaclab[tetrahedralization]==3.1.0"]
+torchrl = ["isaaclab[torchrl]==3.1.0"]
+video = ["isaaclab[video]==3.1.0"]
+viser = ["isaaclab[viser]==3.1.0"]
+wandb = ["isaaclab[wandb]==3.1.0"]
 
 [dependency-groups]
 dev = ["codespell>=2.4", "pre-commit>=4.2", "pytest>=8.3", "ruff>=0.11"]
@@ -64,6 +60,7 @@ environments = [
     "sys_platform == 'linux' and platform_machine == 'aarch64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
+# Keep the solver and USD dependencies aligned with Isaac Lab 3.1.0.
 override-dependencies = [
     "websockets>=17.3",
     "numpy>=2",
@@ -88,32 +85,17 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-"isaaclab" = { path = "../reference/IsaacLab/source/isaaclab", editable = true }
-"isaaclab-assets" = { path = "../reference/IsaacLab/source/isaaclab_assets", editable = true }
-"isaaclab-contrib" = { path = "../reference/IsaacLab/source/isaaclab_contrib", editable = true }
-"isaaclab-dev" = { path = "../reference/IsaacLab", editable = true }
-"isaaclab-experimental" = { path = "../reference/IsaacLab/source/isaaclab_experimental", editable = true }
-"isaaclab-fovi" = { path = "../reference/IsaacLab/source/isaaclab_fovi", editable = true }
-"isaaclab-isaacsim" = { path = "../reference/IsaacLab/source/isaaclab_isaacsim", editable = true }
-"isaaclab-mimic" = { path = "../reference/IsaacLab/source/isaaclab_mimic", editable = true }
-"isaaclab-neural" = { path = "../reference/IsaacLab/source/isaaclab_neural", editable = true }
-"isaaclab-newton" = { path = "../reference/IsaacLab/source/isaaclab_newton", editable = true }
-"isaaclab-ov" = { path = "../reference/IsaacLab/source/isaaclab_ov", editable = true }
-"isaaclab-ppisp" = { path = "../reference/IsaacLab/source/isaaclab_ppisp", editable = true }
-"isaaclab-rl" = { path = "../reference/IsaacLab/source/isaaclab_rl", editable = true }
-"isaaclab-tasks" = { path = "../reference/IsaacLab/source/isaaclab_tasks", editable = true }
-"isaaclab-tasks-experimental" = { path = "../reference/IsaacLab/source/isaaclab_tasks_experimental", editable = true }
-"isaaclab-teleop" = { path = "../reference/IsaacLab/source/isaaclab_teleop", editable = true }
-"isaaclab-visualizers" = { path = "../reference/IsaacLab/source/isaaclab_visualizers", editable = true }
 "leapp" = { index = "pypi-public" }
 "newton" = { index = "pypi-public" }
 "newton-neural" = { index = "pypi-public" }
+"omniverseclient" = { index = "pypi-public" }
 "ovphysx" = { index = "pypi-public" }
 "ovrtx" = { index = "pypi-public" }
 "ovstage" = { index = "pypi-public" }
 "ovstorage" = { index = "pypi-public" }
 "physx-usd-schemas" = { index = "pypi-public" }
 "torch" = { index = "pytorch-cu130" }
+"torchaudio" = { index = "pytorch-cu130" }
 "torchvision" = { index = "pytorch-cu130" }
 
 [tool.uv.build-backend]

@@ -2,91 +2,45 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-The registered tasks are:
-- `ZParkour-Balance-Cartpole`
+The parkour robot is the 23-DOF Unitree G1 (`g1_23`). This project currently ships the robot assets and no custom tasks.
 
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then create the project environment. The default
-environment uses the Newton backend and does not install Isaac Sim:
+Install [Git LFS](https://git-lfs.com/), then run the setup script:
 
 ```bash
-uv sync
+./z_parkour.sh -i                       # Default: Newton and RSL-RL
+./z_parkour.sh -i --extra isaacsim       # Optional: install Isaac Sim
+./z_parkour.sh -l --show_presets        # List available Isaac Lab environments
 ```
 
-This project's `pyproject.toml` uses editable relative paths to an Isaac Lab source checkout. Update
-`[tool.uv.sources]` if either directory moves.
+The script pulls the G1-23 model, creates a Python 3.12 virtual environment, and installs the dependencies from
+`uv.lock`. If `uv` is unavailable, the script installs it first. Isaac Lab 3.1.0 and RSL-RL come from package indexes;
+a local Isaac Lab checkout is unnecessary. Use `UV_PROJECT_ENVIRONMENT` to override the default `.venv` path.
 
-The project forwards every optional extra declared by the Isaac Lab package used to create it, including physics,
-rendering, visualizer, RL, teleoperation, and development features. Inspect `pyproject.toml` for the complete list and
-pass each required extra to `uv run`:
-
-```bash
-# Standalone OV PhysX
-uv run --extra ovphysx isaaclab random_agent --task <TASK_NAME> physics=ovphysx
-
-# Isaac Sim with PhysX and RTX rendering
-uv run --extra isaacsim isaaclab random_agent --task <TASK_NAME> physics=isaacsim_physx
-
-# Isaac Sim with the Rerun visualizer
-uv run --extra isaacsim --extra rerun isaaclab random_agent --task <TASK_NAME> --viz rerun
-```
-
-The `all` extra forwards Isaac Lab's `all` selection. The `ov` extra installs both the `ovphysx` and `ovrtx` runtimes;
-you can also select either independently. Commit `pyproject.toml` and `uv.lock` so collaborators use the same
-environment.
-
-## Run the tasks
-
-Replace the placeholders below with a task listed above and a selected RL library.
-
-```bash
-# List this project's environments and their available presets
-uv run isaaclab list_envs --show_presets
-
-# Exercise an environment without a trained policy
-uv run isaaclab zero_agent --task <TASK_NAME> --num_envs 16
-uv run isaaclab random_agent --task <TASK_NAME> --num_envs 16
-
-# Train and play
-uv run isaaclab train --rl_library <RL_LIBRARY> --task <TASK_NAME>
-uv run isaaclab play --rl_library <RL_LIBRARY> --task <TASK_NAME> --checkpoint latest
-
-# Distributed training
-uv run isaaclab train_multigpu --rl_library <RL_LIBRARY> --task <TASK_NAME> --num_gpus 2
-
-# Benchmark startup, runtime, training, or play
-uv run isaaclab benchmark runtime --task <TASK_NAME> --num_envs 16 --num_steps 1000
-uv run isaaclab benchmark training --rl_library <RL_LIBRARY> --task <TASK_NAME> --max_iterations 10
-```
-
-Use `physics=<PRESET>` to select one of the presets shown by `isaaclab list_envs`.
-
-## Project structure
-
-Task families live in `src/z_parkour/tasks`. Within a manager-based family, task-wide MDP terms live in `mdp`, while
-robot-specific scenes, registrations, and agent configurations live in `config/cartpole`. Add another robot by
-creating a sibling of `config/cartpole`; add another task by creating a sibling task-family directory.
+Additional extras are listed in `pyproject.toml`; pass them to the install script with `--extra`.
 
 ## Project assets
 
-Keep project-owned USD files and related data under `src/z_parkour/assets/data`. The asset module exposes a
-stable path that works from an editable checkout and an installed wheel:
+The Unitree G1 23-DOF model comes from `../z_lab/assets/models/g1_23` and is packaged under
+`src/z_parkour/assets/models/g1_23`. Keep the USD layers together: the parkour entry point
+`g1_23dof_rev_1_0_mjlab_feet.usda` loads the base model and overrides the foot collisions with capsules.
+
+Use the G1-23 articulation configuration when defining a scene:
 
 ```python
-from z_parkour.assets import Z_PARKOUR_ASSETS_DIR
+from z_parkour.assets.robots.g1_23 import G1_23DOF_CFG
 
-robot_usd_path = Z_PARKOUR_ASSETS_DIR / "robots" / "my_robot.usd"
+robot = G1_23DOF_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 ```
 
-Keep asset configuration in the `z_parkour.assets` package and pass `str(robot_usd_path)` to configuration fields that
-expect a string. USD files are configured for Git LFS by the project's `.gitattributes`; install Git LFS before adding
-large binary assets.
+The model path resolves from the package in both an editable checkout and an installed wheel. The USD files use
+Git LFS; run `git lfs pull` if your checkout only contains LFS pointers.
 
 ## Development
 
-Run the registration test and code-quality checks through the project environment:
+Run the asset test and code-quality checks through the project environment:
 
 ```bash
 uv run pytest

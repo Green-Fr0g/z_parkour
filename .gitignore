@@ -11,6 +11,7 @@ logs/
 outputs/
 videos/
 wandb/
+/docs/
 
 .vscode/settings.json
 .vscode/launch.json
