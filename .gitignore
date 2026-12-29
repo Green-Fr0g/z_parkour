@@ -14,5 +14,6 @@ wandb/
 /docs/
 
 /.vscode/
+/.agents/
 /AGENTS.md
 pyrightconfig.json

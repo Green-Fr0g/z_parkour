@@ -21,12 +21,14 @@ from .equivariant import (
     SymmetricEmpiricalNormalization,
 )
 from .mlp import MLP, ResidualMLP
+from .moe import MixtureOfExperts
 from .normalization import EmpiricalDiscountedVariationNormalization, EmpiricalNormalization
 from .rnn import RNN, HiddenState
 
 __all__ = [
     "CNN",
     "MLP",
+    "MixtureOfExperts",
     "RNN",
     "BetaDistribution",
     "Distribution",
