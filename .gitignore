@@ -13,6 +13,6 @@ videos/
 wandb/
 /docs/
 
-.vscode/settings.json
-.vscode/launch.json
+/.vscode/
+/AGENTS.md
 pyrightconfig.json
