@@ -19,6 +19,22 @@ if TYPE_CHECKING:
     from .commands import ParkourGoalCommand
 
 
+def amp_feature(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Pass the complete raw NPZ-like robot data to the AMP algorithm."""
+    data = env.scene[asset_cfg.name].data
+    return torch.cat(
+        (
+            data.joint_pos.torch.flatten(start_dim=1),
+            data.joint_vel.torch.flatten(start_dim=1),
+            data.body_link_pos_w.torch.flatten(start_dim=1),
+            data.body_link_quat_w.torch.flatten(start_dim=1),
+            data.body_link_lin_vel_w.torch.flatten(start_dim=1),
+            data.body_link_ang_vel_w.torch.flatten(start_dim=1),
+        ),
+        dim=-1,
+    )
+
+
 def goal_offset_xy(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """Return the active goal's forward and lateral offsets in meters in the root yaw frame."""
     command = cast("ParkourGoalCommand", env.command_manager.get_term(command_name))
