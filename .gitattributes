@@ -5,6 +5,8 @@
 *.pt filter=lfs diff=lfs merge=lfs -text
 *.jit filter=lfs diff=lfs merge=lfs -text
 *.hdf5 filter=lfs diff=lfs merge=lfs -text
+src/z_parkour/assets/parkour_data/task1/**/*.npz filter=lfs diff=lfs merge=lfs -text
+src/z_parkour/assets/parkour_data/task2/climb_58/*.npz filter=lfs diff=lfs merge=lfs -text
 
 *.bat text eol=crlf
 *.sh text eol=lf

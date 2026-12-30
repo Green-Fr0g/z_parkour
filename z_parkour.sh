@@ -25,10 +25,11 @@ install_project() {
     command -v git-lfs >/dev/null 2>&1 || die "请先安装 Git LFS。"
     git lfs install --local >/dev/null
     if [[ -n "$(git remote)" ]]; then
-        echo "[信息] 拉取 G1-23 模型。"
-        git lfs pull --include='src/z_parkour/assets/models/g1_23/**' --exclude=''
+        echo "[信息] 拉取 G1-23 模型和训练动作数据。"
+        local lfs_assets='src/z_parkour/assets/models/g1_23/**,src/z_parkour/assets/parkour_data/task1/**,src/z_parkour/assets/parkour_data/task2/climb_58/**'
+        git lfs pull --include="$lfs_assets" --exclude=''
     else
-        git lfs checkout 'src/z_parkour/assets/models/g1_23/**'
+        git lfs checkout 'src/z_parkour/assets/models/g1_23/**' +            'src/z_parkour/assets/parkour_data/task1/**' +            'src/z_parkour/assets/parkour_data/task2/climb_58/**'
     fi
 
     if [[ ! -x "${VENV_PATH}/bin/python" ]]; then
