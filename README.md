@@ -2,7 +2,8 @@
 
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
-The parkour robot is the 23-DOF Unitree G1 (`g1_23`). This project currently ships the robot assets and no custom tasks.
+The parkour robot is the 23-DOF Unitree G1 (`g1_23`). The package registers the Task 1 locomotion and Task 2 motion-tracking
+environments with Isaac Lab.
 
 
 ## Installation
@@ -15,9 +16,9 @@ Install [Git LFS](https://git-lfs.com/), then run the setup script:
 ./z_parkour.sh -l --show_presets        # List available Isaac Lab environments
 ```
 
-The script pulls the G1-23 model, creates a Python 3.12 virtual environment, and installs the dependencies from
-`uv.lock`. If `uv` is unavailable, the script installs it first. Isaac Lab 3.1.0 comes from the package index;
-a local Isaac Lab checkout is unnecessary. Use `UV_PROJECT_ENVIRONMENT` to override the default `.venv` path.
+The script pulls the G1-23 model and motion data, creates a Python 3.12 virtual environment, and installs
+`z_parkour` in editable mode with the dependencies from `uv.lock`. If `uv` is unavailable, the script installs it first.
+Isaac Lab 3.1.0 comes from the package index. Use `UV_PROJECT_ENVIRONMENT` to override the default `.venv` path.
 
 RSL-RL is installed in editable mode from `src/rsl_rl`. It is `rsl-rl-lib-extras==6.0.0.2`, the version required by
 Isaac Lab 3.1.0, from the upstream `extras` branch at

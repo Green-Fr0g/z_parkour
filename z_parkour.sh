@@ -29,25 +29,36 @@ install_project() {
         local lfs_assets='src/z_parkour/assets/models/g1_23/**,src/z_parkour/assets/parkour_data/task1/**,src/z_parkour/assets/parkour_data/task2/climb_58/**'
         git lfs pull --include="$lfs_assets" --exclude=''
     else
-        git lfs checkout 'src/z_parkour/assets/models/g1_23/**' +            'src/z_parkour/assets/parkour_data/task1/**' +            'src/z_parkour/assets/parkour_data/task2/climb_58/**'
+        git lfs checkout 'src/z_parkour/assets/models/g1_23/**' \
+            'src/z_parkour/assets/parkour_data/task1/**' \
+            'src/z_parkour/assets/parkour_data/task2/climb_58/**'
     fi
 
     if [[ ! -x "${VENV_PATH}/bin/python" ]]; then
         uv venv "${VENV_PATH}" --python 3.12
     fi
-    echo "[信息] 同步 Python 依赖。"
+    echo "[信息] 安装 z_parkour 并同步 Python 依赖。"
     uv sync --locked --python 3.12 "$@"
 
     env -u PYTHONPATH uv run --no-sync python - <<'PY'
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 
+import gymnasium as gym
 import mujoco
 import rsl_rl
 from pxr import Usd, UsdPhysics
 from rsl_rl.algorithms import PPO
 
 from z_parkour.assets.robots.g1_23 import G1_23DOF_CFG, G1_23DOF_DOF_ORDER
+
+project = distribution("z_parkour")
+task_entry = project.entry_points.select(group="isaaclab.tasks", name="z_parkour")
+if not task_entry:
+    raise SystemExit("z_parkour 缺少 Isaac Lab 任务发现入口。")
+task_entry["z_parkour"].load()
+gym.spec("Z-Parkour-Task1-Scan-v0")
+gym.spec("Z-Parkour-Task2-Tracking-Climb58-v0")
 
 rsl_source = Path(rsl_rl.__file__).resolve().parent
 if rsl_source != Path("src/rsl_rl/rsl_rl").resolve():
