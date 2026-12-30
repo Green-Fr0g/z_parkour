@@ -17,3 +17,5 @@ wandb/
 /.agents/
 /AGENTS.md
 pyrightconfig.json
+
+/scripts/convert_task2_motion.py
