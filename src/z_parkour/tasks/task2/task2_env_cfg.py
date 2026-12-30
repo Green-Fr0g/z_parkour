@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import MISSING
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
-from isaaclab.envs import ManagerBasedRLEnvCfg, mdp
+from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -14,13 +12,11 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
+from isaaclab.sensors import ContactSensorCfg, MultiMeshRayCasterCfg, patterns
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
-from isaaclab_newton.sensors import NewtonRaycastSensorCfg
 
-from z_parkour.assets import Z_PARKOUR_ASSETS_DIR
 from z_parkour.assets.robots.g1_23 import (
     G1_23DOF_ACTION_SCALE,
     G1_23DOF_ANCHOR_LINK_NAME,
@@ -30,7 +26,6 @@ from z_parkour.assets.robots.g1_23 import (
 )
 
 from . import mdp
-from .terrains.terrains import compute_clip_offsets, terrain_assets_from_json
 
 TRACKER_LINK_NAMES = [
     "pelvis",
@@ -90,14 +85,15 @@ class Task2SceneCfg(InteractiveSceneCfg):
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Robot/.*"],
     )
 
-    height_scanner = NewtonRaycastSensorCfg(
+    height_scanner = MultiMeshRayCasterCfg(
         prim_path=f"{{ENV_REGEX_NS}}/Robot/{G1_23DOF_ANCHOR_LINK_NAME}",
-        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 0.5)),
+        offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 0.5)),
+        ray_alignment="yaw",
         pattern_cfg=patterns.GridPatternCfg(resolution=0.15, size=[1.2, 1.0]),
         update_period=0.02,
-        max_distance=1.5,
+        max_distance=3.0,
         debug_vis=False,
-        mesh_prim_paths=[],
+        mesh_prim_paths=["/World/ground/terrain/Environment/Geometry"],
     )
 
 
@@ -403,4 +399,5 @@ class Task2EnvCfg(ManagerBasedRLEnvCfg):
         self.commands.motion.velocity_range = {}
         self.commands.motion.joint_position_range = (0.0, 0.0)
 
+        self.scene.height_scanner.debug_vis = True
         self.scene.num_envs = 4

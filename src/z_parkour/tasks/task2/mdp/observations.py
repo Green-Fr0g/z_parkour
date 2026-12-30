@@ -5,13 +5,21 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
+from isaaclab.envs.mdp import height_scan as _ray_caster_height_scan
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.math import matrix_from_quat, quat_apply, quat_apply_inverse, subtract_frame_transforms
 
 from .commands import MotionCommand
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
+
+
+def height_scan(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg, offset: float = 0.5) -> torch.Tensor:
+    """Return relative terrain heights, treating missed rays as out of range."""
+    heights = _ray_caster_height_scan(env, sensor_cfg, offset=offset)
+    max_distance = env.scene.sensors[sensor_cfg.name].cfg.max_distance
+    return torch.where(torch.isfinite(heights), heights, max_distance)
 
 
 def robot_body_pos_b(env: ManagerBasedEnv, command_name: str) -> torch.Tensor:

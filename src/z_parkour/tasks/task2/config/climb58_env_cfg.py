@@ -28,6 +28,7 @@ class Climb58TrackingEnvCfg(Task2EnvCfg):
         self.commands.motion.clip_offsets = dataset["clip_offsets"]
         for index, asset in enumerate(dataset["terrain_assets"]):
             setattr(self.scene, f"terrain_object_{index}", asset)
+            self.scene.height_scanner.mesh_prim_paths.append(asset.prim_path)
 
         # MGMT Table II / z_lab g1_23 的 imitation 奖励权重。
         self.rewards.motion_global_anchor_pos.weight = 0.5
