@@ -115,6 +115,33 @@ G1_23DOF_DOF_ORDER = [
     "right_wrist_roll_joint",
 ]
 
+# Radians per unit action, in G1_23DOF_DOF_ORDER. Each value is 0.25 × effort limit / stiffness.
+G1_23DOF_ACTION_SCALE: list[float] = [
+    0.220,  # left_hip_pitch_joint
+    0.348,  # left_hip_roll_joint
+    0.220,  # left_hip_yaw_joint
+    0.232,  # left_knee_joint
+    0.219,  # left_ankle_pitch_joint
+    0.219,  # left_ankle_roll_joint
+    0.220,  # right_hip_pitch_joint
+    0.348,  # right_hip_roll_joint
+    0.220,  # right_hip_yaw_joint
+    0.232,  # right_knee_joint
+    0.219,  # right_ankle_pitch_joint
+    0.219,  # right_ankle_roll_joint
+    0.220,  # waist_yaw_joint
+    0.156,  # left_shoulder_pitch_joint
+    0.156,  # left_shoulder_roll_joint
+    0.156,  # left_shoulder_yaw_joint
+    0.156,  # left_elbow_joint
+    0.156,  # left_wrist_roll_joint
+    0.156,  # right_shoulder_pitch_joint
+    0.156,  # right_shoulder_roll_joint
+    0.156,  # right_shoulder_yaw_joint
+    0.156,  # right_elbow_joint
+    0.156,  # right_wrist_roll_joint
+]
+
 G1_23DOF_ROOT_LINK_NAME = "pelvis"
 G1_23DOF_ANCHOR_LINK_NAME = "torso_link"
 G1_23DOF_IMU_OFFSET = (0.04525, 0.0, -0.08339)  # IMU position in the pelvis frame.

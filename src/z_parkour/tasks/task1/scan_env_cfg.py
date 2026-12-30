@@ -553,7 +553,10 @@ class Task1EnvCfg(ManagerBasedRLEnvCfg):
     observations: ObservationsCfg = ObservationsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     rewards: RewardsCfg = RewardsCfg()
-    sim: SimulationCfg = SimulationCfg(dt=0.005, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
+    sim: SimulationCfg = SimulationCfg(
+        dt=0.005,
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(nconmax=128)),
+    )
     decimation: int = 4
     episode_length_s: float = 15.0
 
