@@ -17,9 +17,9 @@ from typing import Any, cast
 
 from rsl_rl.algorithms.ppo import PPO
 from rsl_rl.env import VecEnv
-from rsl_rl.models import Discriminator, MLPModel
+from rsl_rl.models import Discriminator, MLPModel, MultiDiscriminator
 from rsl_rl.storage import RolloutStorage
-from rsl_rl.storage.amp_replay_buffer import AMPData, AMPFeatureCfg
+from rsl_rl.storage.amp_replay_buffer import AMPBatch, AMPData, AMPFeatureCfg, MultiAMPBatch, MultiAMPData
 from rsl_rl.utils import reduce_gradients_in_buckets
 
 
@@ -109,7 +109,9 @@ class AMPPPO(PPO):
         assert history is not None
         # Start one step later than the stored replay window so the last frame is post-action.
         raw_windows = torch.cat((history[:, 1 :: replay.frame_stride], next_raw.to(history).unsqueeze(1)), dim=1)
-        amp_reward = self.discriminator.reward(self.amp_data.feature(raw_windows), coefficient=self.amp_reward_coef)
+        amp_reward = self.discriminator.reward(
+            self.amp_data.feature(raw_windows), coefficient=self.amp_reward_coef
+        )
 
         task_reward = rewards.reshape(-1)
         combined_rewards = self.amp_task_reward_lerp * task_reward + (1.0 - self.amp_task_reward_lerp) * amp_reward
@@ -243,13 +245,7 @@ class AMPPPO(PPO):
                         loss = loss + self.symmetry.mirror_loss_coeff * symmetry_loss
 
             # Train with real expert windows and sampled policy windows in full precision.
-            self.discriminator.update_normalization(torch.cat((amp_batch.policy_features, amp_batch.expert_features)))
-            policy_logits = self.discriminator(amp_batch.policy_features)
-            expert_logits = self.discriminator(amp_batch.expert_features)
-            amp_loss = 0.5 * ((expert_logits - 1.0).square().mean() + (policy_logits + 1.0).square().mean())
-            grad_penalty = self.discriminator.gradient_penalty(
-                amp_batch.expert_features, coefficient=self.amp_gradient_penalty_coef
-            )
+            amp_loss, grad_penalty, policy_logits, expert_logits = self._compute_amp_losses(amp_batch)
 
             # Compute the PPO and AMP gradients for the same optimizer step.
             self.optimizer.zero_grad()
@@ -332,6 +328,19 @@ class AMPPPO(PPO):
 
         return loss_dict, stats_dict
 
+    def _compute_amp_losses(
+        self, amp_batch: AMPBatch
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Compute discriminator losses and logits for one AMP batch."""
+        self.discriminator.update_normalization(torch.cat((amp_batch.policy_features, amp_batch.expert_features)))
+        policy_logits = self.discriminator(amp_batch.policy_features)
+        expert_logits = self.discriminator(amp_batch.expert_features)
+        amp_loss = 0.5 * ((expert_logits - 1.0).square().mean() + (policy_logits + 1.0).square().mean())
+        grad_penalty = self.discriminator.gradient_penalty(
+            amp_batch.expert_features, coefficient=self.amp_gradient_penalty_coef
+        )
+        return amp_loss, grad_penalty, policy_logits, expert_logits
+
     def train_mode(self) -> None:
         """Switch PPO and the discriminator into training mode."""
         super().train_mode()
@@ -401,3 +410,169 @@ class AMPPPO(PPO):
         algorithm = PPO.construct_algorithm(obs, env, ppo_cfg, device)
         cfg["obs_groups"] = ppo_cfg["obs_groups"]
         return cast(AMPPPO, algorithm)
+
+
+class MultiAMPPPO(AMPPPO):
+    """Train PPO with task-conditioned motion discriminators."""
+
+    discriminator: MultiDiscriminator
+
+    def __init__(
+        self,
+        actor: MLPModel,
+        critic: MLPModel,
+        storage: RolloutStorage,
+        amp_motion_files: Sequence[str | Path],
+        feature: AMPFeatureCfg,
+        raw_joint_names: Sequence[str],
+        raw_body_names: Sequence[str],
+        amp_label_key: str = "amp_label",
+        amp_reward_coef: float = 0.1,
+        amp_task_reward_lerp: float = 0.75,
+        amp_replay_buffer_size: int = 100_000,
+        amp_discr_hidden_dims: tuple[int, ...] | list[int] = (1024, 512, 256),
+        amp_trunk_weight_decay: float = 1.0e-3,
+        amp_head_weight_decay: float = 0.1,
+        amp_num_frames: int = 2,
+        amp_frame_stride: int = 1,
+        amp_exclude_motion_names: tuple[str, ...] | list[str] = (),
+        amp_obs_normalization: bool = True,
+        amp_gradient_penalty_coef: float = 10.0,
+        **ppo_cfg: Any,
+    ) -> None:
+        """Initialize policy, grouped expert data, and one discriminator per group."""
+        if not 0.0 <= amp_task_reward_lerp <= 1.0:
+            raise ValueError("amp_task_reward_lerp must be in [0, 1]")
+        if "amp" not in storage.observations:
+            raise KeyError("AMP training requires an 'amp' observation group")
+        if not amp_label_key:
+            raise ValueError("amp_label_key must not be empty")
+
+        PPO.__init__(self, actor, critic, storage, **ppo_cfg)
+        self.amp_data = MultiAMPData(
+            amp_motion_files,
+            feature,
+            raw_joint_names,
+            raw_body_names,
+            amp_replay_buffer_size,
+            device=self.device,
+            exclude_motion_names=amp_exclude_motion_names,
+            num_frames=amp_num_frames,
+            frame_stride=amp_frame_stride,
+        )
+        raw_dim = self.amp_data.feature.raw_dim
+        if storage.observations["amp"].shape[2:] != (raw_dim,):
+            raise ValueError(f"Expected one raw AMP frame of width {raw_dim} per environment and step")
+        label_shape = storage.observations.get(amp_label_key)
+        if label_shape is None or label_shape.shape[2:] != (self.amp_data.num_groups,):
+            raise ValueError(
+                f"Expected observation group {amp_label_key!r} with width {self.amp_data.num_groups}"
+            )
+
+        self.discriminator = MultiDiscriminator(
+            self.amp_data.feature.observation_dim,
+            num_discriminators=self.amp_data.num_groups,
+            num_frames=amp_num_frames,
+            hidden_dims=amp_discr_hidden_dims,
+            obs_normalization=amp_obs_normalization,
+        ).to(self.device)
+        self.optimizer.param_groups[0]["name"] = "policy"
+        discriminators = cast(Sequence[Discriminator], self.discriminator.discriminators)
+        self.optimizer.add_param_group(
+            {
+                "params": [parameter for model in discriminators for parameter in model.trunk.parameters()],
+                "weight_decay": amp_trunk_weight_decay,
+                "name": "amp_trunk",
+            }
+        )
+        self.optimizer.add_param_group(
+            {
+                "params": [parameter for model in discriminators for parameter in model.head.parameters()],
+                "weight_decay": amp_head_weight_decay,
+                "name": "amp_head",
+            }
+        )
+        self.amp_label_key = amp_label_key
+        self.amp_reward_coef = amp_reward_coef
+        self.amp_task_reward_lerp = amp_task_reward_lerp
+        self.amp_gradient_penalty_coef = amp_gradient_penalty_coef
+
+    @torch.no_grad()
+    def process_env_step(
+        self, obs: TensorDict, rewards: torch.Tensor, dones: torch.Tensor, extras: dict[str, Any]
+    ) -> dict[str, torch.Tensor]:
+        """Add group-routed AMP reward and collect labeled policy frames."""
+        if self.transition.observations is None:
+            raise RuntimeError("MultiAMPPPO.act must be called before process_env_step")
+        raw = self.transition.observations["amp"]
+        labels = self.transition.observations[self.amp_label_key]
+        done_mask = dones.reshape(-1).bool()
+        next_raw = torch.where(done_mask[:, None], raw, obs["amp"])
+        self.amp_data.insert(raw, done_mask, labels)
+
+        replay = self.amp_data.policy_buffer
+        history = replay._history
+        assert history is not None
+        raw_windows = torch.cat((history[:, 1 :: replay.frame_stride], next_raw.to(history).unsqueeze(1)), dim=1)
+        amp_reward = self.discriminator.reward(
+            self.amp_data.feature(raw_windows), labels, coefficient=self.amp_reward_coef
+        )
+        task_reward = rewards.reshape(-1)
+        combined_rewards = self.amp_task_reward_lerp * task_reward + (1.0 - self.amp_task_reward_lerp) * amp_reward
+        step_dict = PPO.process_env_step(self, obs, combined_rewards, done_mask, extras)
+        step_dict["Amp/task_reward"] = task_reward
+        step_dict["Amp/style_reward"] = amp_reward
+        return step_dict
+
+    def _compute_amp_losses(
+        self, amp_batch: AMPBatch
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Compute discriminator losses using the matching policy and expert labels."""
+        if not isinstance(amp_batch, MultiAMPBatch):
+            raise TypeError("MultiAMPPPO requires MultiAMPBatch from MultiAMPData")
+        labels = amp_batch.one_hot
+        self.discriminator.update_normalization(
+            torch.cat((amp_batch.policy_features, amp_batch.expert_features)), torch.cat((labels, labels))
+        )
+        policy_logits = self.discriminator(amp_batch.policy_features, labels)
+        expert_logits = self.discriminator(amp_batch.expert_features, labels)
+        amp_loss = 0.5 * ((expert_logits - 1.0).square().mean() + (policy_logits + 1.0).square().mean())
+        grad_penalty = self.discriminator.gradient_penalty(
+            amp_batch.expert_features, labels, coefficient=self.amp_gradient_penalty_coef
+        )
+        return amp_loss, grad_penalty, policy_logits, expert_logits
+
+    def train_mode(self) -> None:
+        """Switch PPO and all motion discriminators into training mode."""
+        PPO.train_mode(self)
+        self.discriminator.train()
+
+    def eval_mode(self) -> None:
+        """Switch PPO and all motion discriminators into evaluation mode."""
+        PPO.eval_mode(self)
+        self.discriminator.eval()
+
+    @staticmethod
+    def construct_algorithm(obs: TensorDict, env: VecEnv, cfg: dict, device: str) -> MultiAMPPPO:
+        """Resolve multi-motion AMP configuration before invoking the PPO factory."""
+        algorithm_cfg = dict(cfg["algorithm"])
+        motion_files = algorithm_cfg.get("amp_motion_files")
+        if not isinstance(motion_files, Sequence) or isinstance(motion_files, (str, bytes)):
+            raise ValueError("MultiAMPPPO requires amp_motion_files as a sequence of expert paths")
+        feature_cfg = algorithm_cfg.get("feature")
+        if isinstance(feature_cfg, dict):
+            algorithm_cfg["feature"] = AMPFeatureCfg(**feature_cfg)
+        elif not isinstance(feature_cfg, AMPFeatureCfg):
+            raise ValueError("MultiAMPPPO requires algorithm.feature as an AMPFeatureCfg or its serialized fields")
+
+        if "raw_joint_names" not in algorithm_cfg or "raw_body_names" not in algorithm_cfg:
+            scene = getattr(getattr(env, "unwrapped", env), "scene", None)
+            if scene is None:
+                raise ValueError("MultiAMPPPO requires raw_joint_names and raw_body_names when the environment has no scene")
+            robot = scene["robot"]
+            algorithm_cfg.setdefault("raw_joint_names", tuple(robot.joint_names))
+            algorithm_cfg.setdefault("raw_body_names", tuple(robot.body_names))
+        ppo_cfg = {**cfg, "algorithm": algorithm_cfg}
+        algorithm = PPO.construct_algorithm(obs, env, ppo_cfg, device)
+        cfg["obs_groups"] = ppo_cfg["obs_groups"]
+        return cast(MultiAMPPPO, algorithm)
