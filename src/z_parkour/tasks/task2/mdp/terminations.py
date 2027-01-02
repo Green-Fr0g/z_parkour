@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
+from torch.nn.functional import normalize
 
 import isaaclab.utils.math as math_utils
 from isaaclab.assets import Articulation, RigidObject
@@ -28,12 +29,10 @@ def bad_anchor_ori(
     asset: RigidObject | Articulation = env.scene[asset_cfg.name]
 
     command: MotionCommand = env.command_manager.get_term(command_name)
-    gravity_vec_w = asset.data.GRAVITY_VEC_W
-    if hasattr(gravity_vec_w, "torch"):
-        gravity_vec_w = gravity_vec_w.torch
-    motion_projected_gravity_b = math_utils.quat_apply_inverse(command.anchor_quat_w, gravity_vec_w)
+    gravity_dir_w = normalize(asset.data.GRAVITY_VEC_W.torch, dim=-1)
+    motion_projected_gravity_b = math_utils.quat_apply_inverse(command.anchor_quat_w, gravity_dir_w)
 
-    robot_projected_gravity_b = math_utils.quat_apply_inverse(command.robot_anchor_quat_w, gravity_vec_w)
+    robot_projected_gravity_b = math_utils.quat_apply_inverse(command.robot_anchor_quat_w, gravity_dir_w)
 
     return (motion_projected_gravity_b[:, 2] - robot_projected_gravity_b[:, 2]).abs() > threshold
 
