@@ -376,7 +376,7 @@ class Task2EnvCfg(ManagerBasedRLEnvCfg):
 
     def __post_init__(self) -> None:
         self.decimation = 4
-        self.episode_length_s = 10.0
+        self.episode_length_s = 20.0
         self.sim.dt = 0.005
         self.sim.render_interval = self.decimation
         self.sim.physics = mdp.simple_physics_cfg()
