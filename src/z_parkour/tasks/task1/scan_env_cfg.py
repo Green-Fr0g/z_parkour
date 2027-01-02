@@ -573,7 +573,7 @@ class Task1EnvCfg(ManagerBasedRLEnvCfg):
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(nconmax=128, use_mujoco_contacts=False)),
     )
     decimation: int = 4
-    episode_length_s: float = 15.0
+    episode_length_s: float = 20.0
 
     def __post_init__(self) -> None:
         self.sim.render_interval = self.decimation
