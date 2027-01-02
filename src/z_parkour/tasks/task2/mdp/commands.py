@@ -171,6 +171,11 @@ class MotionCommand(CommandTerm):
         self.body_indexes = torch.as_tensor(body_indexes, dtype=torch.long, device=self.device)
 
         self.motion = self._load_motion()
+        if not math.isclose(self.motion.fps * env.step_dt, 1.0, rel_tol=1e-5):
+            raise ValueError(
+                f"Task 2 advances one motion frame per control step. "
+                f"Motion data is {self.motion.fps:g} Hz, but the environment runs at {1.0 / env.step_dt:g} Hz."
+            )
         self._align_motion_joints_to_robot()
         joint_indexes = self.robot.find_joints(self.cfg.joint_names, preserve_order=True)[0]
         self.joint_indexes = torch.as_tensor(joint_indexes, dtype=torch.long, device=self.device)
