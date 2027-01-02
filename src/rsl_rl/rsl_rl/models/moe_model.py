@@ -15,7 +15,7 @@ class MoEModel(MLPModel):
     """Mixture-of-experts model for 1D observation groups.
 
     Observation selection, normalization, distribution handling, and model export are inherited from
-    :class:`~rsl_rl.models.mlp_model.MLPModel`. The MLP head is configured as a top-k mixture of experts.
+    :class:`~rsl_rl.models.mlp_model.MLPModel`. The MLP head uses a softmax-weighted mixture of experts.
     """
 
     def __init__(
@@ -29,7 +29,6 @@ class MoEModel(MLPModel):
         obs_normalization: bool = False,
         distribution_cfg: dict | None = None,
         num_experts: int = 4,
-        top_k: int | None = 2,
     ) -> None:
         """Initialize the mixture-of-experts model.
 
@@ -43,7 +42,6 @@ class MoEModel(MLPModel):
             obs_normalization: Whether to normalize observations before the experts.
             distribution_cfg: Configuration dictionary for the output distribution.
             num_experts: Number of independently parameterized experts.
-            top_k: Number of experts selected for each input. ``None`` selects all experts.
         """
         super().__init__(
             obs,
@@ -57,7 +55,6 @@ class MoEModel(MLPModel):
                 "class_name": "rsl_rl.modules.MixtureOfExperts",
                 "hidden_dims": hidden_dims,
                 "num_experts": num_experts,
-                "top_k": top_k,
                 "activation": activation,
             },
             distribution_cfg=distribution_cfg,

@@ -18,7 +18,7 @@ class CNNMoEModel(CNNModel):
     """CNN and mixture-of-experts model for image and vector observations.
 
     CNN encoders process 2D observation groups. Their latent features are combined with optional 1D observation
-    groups and passed to a top-k mixture-of-experts head. Observation handling, distributions, and export follow
+    groups and passed to a softmax-weighted mixture-of-experts head. Observation handling, distributions, and export follow
     :class:`~rsl_rl.models.cnn_model.CNNModel`.
     """
 
@@ -35,7 +35,6 @@ class CNNMoEModel(CNNModel):
         cnn_cfg: dict[str, dict] | dict[str, Any] | None = None,
         cnns: nn.ModuleDict | dict[str, nn.Module] | None = None,
         num_experts: int = 4,
-        top_k: int | None = 2,
     ) -> None:
         """Initialize the CNN mixture-of-experts model.
 
@@ -51,7 +50,6 @@ class CNNMoEModel(CNNModel):
             cnn_cfg: Configuration of the CNN encoder(s).
             cnns: CNN modules to use, e.g., for sharing encoders between actor and critic.
             num_experts: Number of independently parameterized experts.
-            top_k: Number of experts selected for each input. ``None`` selects all experts.
         """
         super().__init__(
             obs,
@@ -65,7 +63,6 @@ class CNNMoEModel(CNNModel):
                 "class_name": "rsl_rl.modules.MixtureOfExperts",
                 "hidden_dims": hidden_dims,
                 "num_experts": num_experts,
-                "top_k": top_k,
                 "activation": activation,
             },
             distribution_cfg=distribution_cfg,

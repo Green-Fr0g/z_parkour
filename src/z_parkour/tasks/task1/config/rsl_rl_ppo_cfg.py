@@ -36,7 +36,6 @@ class RslRlCNNMoEModelCfg(RslRlCNNModelCfg):
 
     class_name: str = "CNNMoEModel"
     num_experts: int = 4
-    top_k: int | None = 2
 
 
 @configclass
