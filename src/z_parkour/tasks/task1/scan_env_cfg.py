@@ -570,7 +570,7 @@ class Task1EnvCfg(ManagerBasedRLEnvCfg):
     curriculum: CurriculumCfg = CurriculumCfg()
     sim: SimulationCfg = SimulationCfg(
         dt=0.005,
-        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(nconmax=128)),
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(nconmax=128, use_mujoco_contacts=False)),
     )
     decimation: int = 4
     episode_length_s: float = 15.0
