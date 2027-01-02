@@ -18,4 +18,7 @@ wandb/
 /AGENTS.md
 pyrightconfig.json
 
+/src/z_parkour/assets/parkour_data/
 /scripts/convert_task2_motion.py
+
+imgui.ini
