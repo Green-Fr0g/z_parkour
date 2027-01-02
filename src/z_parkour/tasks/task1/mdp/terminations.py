@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from .commands import ParkourGoalCommand
 
 if TYPE_CHECKING:
     import torch
@@ -27,3 +29,12 @@ def root_clearance_below_minimum(
     root_pos = env.scene[asset_cfg.name].data.root_link_pos_w.torch
     terrain_height, valid = env.scene.terrain.get_height_map().query_nearest(root_pos[:, :2])
     return valid & (root_pos[:, 2] - terrain_height < minimum_height)
+
+
+def first_goal_success_at_timeout(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Report goal success among timeouts without introducing an earlier ending."""
+    termination = env.termination_manager
+    command = cast("ParkourGoalCommand", env.command_manager.get_term(command_name))
+    reached = command.finish_episode(slice(None))
+    # This diagnostic runs after the time-out and failure terms.
+    return termination.get_term("time_out") & ~termination.terminated & reached

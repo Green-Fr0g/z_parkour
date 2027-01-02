@@ -86,24 +86,26 @@ class ParkourGoalCommand(CommandTerm):
         return extras
 
     def compute(self, dt: float) -> None:
-        """Update velocity targets and resample after cumulative dwell or the deadline grace period."""
+        """Update targets after continuous dwell, a standing pause, or the deadline grace period."""
         self._update_metrics()
         at_goal, remaining = self._goal_status(slice(None))
-        reached = (self.command_counter == 1) & at_goal & (remaining >= 0)
+        reached = self.first_goal_valid & (self.command_counter == 1) & at_goal & (remaining >= 0)
         self.first_goal_reached |= reached
         goal_was_active = self._env.common_step_counter > self._goal_start_step
-        self._hold_steps += (at_goal & goal_was_active).long()
+        holding = at_goal & goal_was_active & ~self._is_standing_env
+        self._hold_steps.copy_(torch.where(holding, self._hold_steps + 1, 0))
         self.time_left[:] = remaining.clamp_min(0)
         dwell_complete = self._hold_steps >= ceil(self.cfg.goal_hold_s / dt)
-        grace_expired = remaining < -self.cfg.goal_hold_s
-        resample = dwell_complete | grace_expired
+        expired = torch.where(self._is_standing_env, remaining <= 0, remaining < -self.cfg.goal_hold_s)
+        resample = dwell_complete | expired
         self._resample(resample.nonzero().flatten())
         self._update_command()
 
     def finish_episode(self, env_ids: Sequence[int] | torch.Tensor | slice) -> torch.Tensor:
         """Include the terminal physics frame, before Isaac Lab resets the robot."""
         at_goal, remaining = self._goal_status(env_ids)
-        self.first_goal_reached[env_ids] |= (self.command_counter[env_ids] == 1) & at_goal & (remaining >= 0)
+        first = (self.command_counter[env_ids] == 1) & self.first_goal_valid[env_ids]
+        self.first_goal_reached[env_ids] |= first & at_goal & (remaining >= 0)
         return self.first_goal_reached[env_ids]
 
     def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
@@ -116,13 +118,15 @@ class ParkourGoalCommand(CommandTerm):
         root_quat = robot.root_link_quat_w.torch[env_ids]
         candidates_w = self.candidate_goals_w[levels, columns]
 
-        # Prefer a separated, reachable goal. Relax the distance limits if no candidate qualifies.
+        # A completed crossing should be followed by a goal on the opposite side of the tile.
         distances = (candidates_w[..., :2] - root_pos[:, None, :2]).norm(dim=-1)
-        min_distance = torch.where(first_goal, 2.0, 2.5).unsqueeze(1)
-        reachable = distances <= 7.0
-        preferred = reachable & (distances >= min_distance)
-        weights = torch.where(preferred.any(dim=1, keepdim=True), preferred, reachable)
-        weights = weights | ~weights.any(dim=1, keepdim=True)
+        tile_x = self.terrain.env_origins[env_ids, 0]
+        old_on_positive_x = self.goal_pos_w[env_ids, 0] > tile_x
+        opposite = (candidates_w[..., 0] > tile_x[:, None]) != old_on_positive_x[:, None]
+        arrived = ~first_goal & ~self._is_standing_env[env_ids] & self._goal_status(env_ids)[0]
+        separated = distances >= torch.where(first_goal, 2.0, 2.5).unsqueeze(1)
+        separated |= ~separated.any(dim=1, keepdim=True)
+        weights = torch.where(arrived[:, None], opposite, separated)
         indices = torch.multinomial(weights.float(), num_samples=1)
         goal_w = candidates_w.gather(1, indices.unsqueeze(-1).expand(-1, -1, 3)).squeeze(1)
 
@@ -131,9 +135,14 @@ class ParkourGoalCommand(CommandTerm):
         offset_xy = goal_w[:, :2] - root_pos[:, :2]
         offset_w = torch.cat((offset_xy, torch.zeros_like(offset_xy[:, :1])), dim=-1)
         offset_b = quat_apply_inverse(yaw_quat(root_quat), offset_w)
-        travel_s = offset_b[:, :2].norm(dim=-1) / speed
+        distance = offset_b[:, :2].norm(dim=-1)
         turn_s = torch.atan2(offset_b[:, 1], offset_b[:, 0]).abs() / self.cfg.max_yaw_rate
-        deadline = 2.0 + 1.5 * (travel_s + turn_s)
+        # The episode counter still holds the previous episode length during the first resample.
+        elapsed = torch.where(first_goal, 0, self._env.episode_length_buf[env_ids]) * self._env.step_dt
+        episode_remaining = (self._env.max_episode_length_s - elapsed).clamp_min(self._env.step_dt)
+        travel_s = distance / speed
+        deadline = torch.where(standing, self.cfg.goal_hold_s, 2.0 + 1.5 * (travel_s + turn_s))
+        deadline = deadline.minimum(episode_remaining)
 
         self.goal_pos_w[env_ids] = goal_w
         self._forward_speed_limit[env_ids] = speed

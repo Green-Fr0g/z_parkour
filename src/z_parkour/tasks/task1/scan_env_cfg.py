@@ -4,6 +4,7 @@ import math
 
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg, mdp
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -25,6 +26,7 @@ from z_parkour.assets.robots.g1_23 import (
 )
 
 from .mdp.commands import ParkourGoalCommandCfg
+from .mdp.curriculums import SuccessGuidedTerrain
 from .mdp.observations import feet_contact, feet_scan, goal_offset_xy, terrain_height_grid
 from .mdp.rewards import (
     FeetSwingHeight,
@@ -40,7 +42,7 @@ from .mdp.rewards import (
     soft_landing,
     track_linear_velocity,
 )
-from .mdp.terminations import root_clearance_below_minimum, terrain_out_of_bounds
+from .mdp.terminations import first_goal_success_at_timeout, root_clearance_below_minimum, terrain_out_of_bounds
 from .terrains.importer import Task1TerrainImporter
 from .terrains.terrain_cfg import TASK1_TERRAIN_GENERATOR_CFG
 
@@ -54,6 +56,7 @@ class Task1SceneCfg(InteractiveSceneCfg):
         prim_path="/World/ground",
         terrain_type="generator",
         terrain_generator=TASK1_TERRAIN_GENERATOR_CFG,
+        max_init_terrain_level=0,
         visual_material=PreviewSurfaceCfg(diffuse_color=(0.35, 0.38, 0.4)),
     )
 
@@ -537,6 +540,17 @@ class TerminationsCfg:
         func=terrain_out_of_bounds,
         params={"asset_cfg": SceneEntityCfg("robot")},
     )
+    first_goal_success: DoneTerm | None = None
+
+
+@configclass
+class CurriculumCfg:
+    """Adjust terrain assignment from completed goal-tracking episodes."""
+
+    terrain_levels = CurrTerm(
+        func=SuccessGuidedTerrain,
+        params={"window": 16, "target": 0.8, "neighbor": 0.25, "group_adapt": 0.25, "resample_terrain": True},
+    )
 
 
 @configclass
@@ -553,6 +567,7 @@ class Task1EnvCfg(ManagerBasedRLEnvCfg):
     observations: ObservationsCfg = ObservationsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     rewards: RewardsCfg = RewardsCfg()
+    curriculum: CurriculumCfg = CurriculumCfg()
     sim: SimulationCfg = SimulationCfg(
         dt=0.005,
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(nconmax=128)),
@@ -564,3 +579,13 @@ class Task1EnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.scene.contact_forces.history_length = self.decimation
         self.scene.foot_terrain_contacts.history_length = self.decimation + 1
+
+    def play_mode(self) -> None:
+        """Keep each environment on its sampled tile while collecting success statistics."""
+        super().play_mode()
+        self.scene.terrain.max_init_terrain_level = None
+        self.curriculum.terrain_levels.params["resample_terrain"] = False
+        self.commands.base_velocity.rel_standing_envs = 0.0
+        self.terminations.first_goal_success = DoneTerm(
+            func=first_goal_success_at_timeout, time_out=True, params={"command_name": "base_velocity"}
+        )
